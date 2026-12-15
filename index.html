@@ -262,7 +262,8 @@ function renderLiquid(balls,alpha,tint){
   lctx.setTransform(1,0,0,1,0,0);lctx.imageSmoothingEnabled=true;lctx.imageSmoothingQuality='high';
   lctx.globalCompositeOperation='destination-in';lctx.drawImage(low,0,0,lw*SC*dpr,lh*SC*dpr);
   lctx.globalCompositeOperation='multiply';lctx.drawImage(low,0,0,lw*SC*dpr,lh*SC*dpr);
-  lctx.globalCompositeOperation='source-over';
+  lctx.globalCompositeOperation='source-atop';lctx.setTransform(dpr,0,0,dpr,0,0);lctx.fillStyle=grainPat;lctx.fillRect(0,0,W,H); // zrnitá textura
+  lctx.setTransform(1,0,0,1,0,0);lctx.globalCompositeOperation='source-over';
   ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.shadowColor='rgba(0,0,0,.3)';ctx.shadowBlur=24*dpr;ctx.shadowOffsetX=5*dpr;ctx.shadowOffsetY=9*dpr;
   ctx.drawImage(lay,0,0);ctx.restore();
 }
