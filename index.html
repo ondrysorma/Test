@@ -10,15 +10,14 @@
 html,body{height:100%;background:#111;color:#fff;font:15px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
 body{transition:background .6s}
 #ot-cv{position:fixed;inset:0;width:100%;height:100%}
-#ot-ui{position:fixed;left:0;right:0;bottom:0;padding:10px 16px max(12px,env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:center;gap:18px;transition:opacity .3s}
-body.cal #ot-ui{opacity:0;pointer-events:none}
-#ot-bCal{width:44px;height:44px;padding:0;border:0;background:none;color:var(--g);display:grid;place-items:center}
-#ot-vol{width:150px;height:44px;touch-action:auto;accent-color:var(--g)}
+#ot-vol{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:170px;height:44px;touch-action:auto;accent-color:var(--g);transition:opacity .3s}
+#ot-bCal{position:fixed;left:max(10px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));width:48px;height:48px;padding:0;border:0;background:none;color:var(--g);display:grid;place-items:center;transition:opacity .3s}
+body.cal #ot-vol,body.cal #ot-bCal{opacity:0;pointer-events:none}
 #ot-msg{position:fixed;left:0;right:0;top:max(16px,env(safe-area-inset-top));text-align:center;padding:0 16px;color:var(--g);font-size:14px;pointer-events:none}
 video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 #ot-start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#111;z-index:5}
 #ot-start h1{font-size:34px;font-weight:600}
-#ot-start p{color:#aaa;max-width:420px}
+#ot-start p{color:#aaa;max-width:440px}
 #ot-start small{color:#555;font-size:12px}
 #ot-go{font:inherit;font-size:18px;padding:14px 28px;background:#fff;color:#000;border:0;border-radius:24px;min-height:44px}
 </style>
@@ -27,140 +26,177 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 <canvas id="ot-cv"></canvas>
 <div id="ot-msg"></div>
 <video id="ot-cam" playsinline muted autoplay></video>
-<div id="ot-ui">
-  <button id="ot-bCal" aria-label="Kalibrovat"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="13" cy="13" r="8"/><circle cx="13" cy="13" r="1.5" fill="currentColor" stroke="none"/><path d="M13 1v5M13 20v5M1 13h5M20 13h5"/></svg></button>
-  <input id="ot-vol" type="range" min="0" max="100" value="80" aria-label="Hlasitost">
-</div>
+<button id="ot-bCal" aria-label="Kalibrovat"><svg width="28" height="28" viewBox="0 0 28 28" fill="currentColor"><path d="M11 5.5 22 3v15.2a3.6 3.6 0 1 1-2-3.2V8.3l-7 1.6v10.6a3.6 3.6 0 1 1-2-3.2V5.5z"/></svg></button>
+<input id="ot-vol" type="range" min="0" max="100" value="90" aria-label="Hlasitost">
 <div id="ot-start">
   <h1>Oční tečka</h1>
-  <p>Natoč hlavu k bodu mřížky a zazní. Vlevo hluboko, vpravo vysoko, nahoře s ozvěnou, dole suše. Mrknutím oběma očima přepneš na jeden z deseti nástrojů.</p>
-  <p>Na začátku natočíš hlavu ke středu a do čtyř rohů.</p>
+  <p>Natoč hlavu k bodu a začne hrát. Vlevo hluboko, vpravo vysoko, nahoře s ozvěnou, dole suše.</p>
+  <p>Rychlé mrknutí přepne zvuk (je jich jedenáct). Zavřené oči = ticho. Počet zdvižených prstů (1–5) určí, kolik tónů zní najednou.</p>
   <button id="ot-go">Začít</button>
-  <small>Zvuky: FluidR3 GM soundfont (Frank Wen), přes midi-js-soundfonts</small>
+  <small>Část zvuků: FluidR3 GM soundfont (Frank Wen), přes midi-js-soundfonts</small>
 </div>
 
 <script type="module">
 {
 const $=id=>document.getElementById(id);
 const cv=$('ot-cv'),ctx=cv.getContext('2d'),msg=$('ot-msg'),video=$('ot-cam');
-let fl=null,ac=null,master=null,vol=null,lastT=-1;
+let fl=null,hl=null,ac=null,master=null,vol=null,noiseBuf=null,lastT=-1,frameN=0;
 let model=null,calibrating=false,samples=[],curTarget=null,calStart=0,calDone=false;
-let gx=innerWidth/2,gy=innerHeight/2,on=false;
+let gx=innerWidth/2,gy=innerHeight/2,on=false,silent=false;
 let closed=false,closedAt=0,lastBlink=0,hist=[],frozen=false,holdUntil=0;
-let W=0,H=0,dots=[],cols=5,sp=0,msgTimer=null,ripples=[],wave=null;
+let W=0,H=0,dots=[],msgTimer=null;
+const COLS=6,ROWS=3;
 const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTimeout(()=>{if(msg.textContent===t)msg.textContent=''},ms)};
 
-// --- deset nástrojů, každý s jemnou barvou pozadí ---
-const SF='https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/';
-const INSTR=[
-  {id:'marimba',bg:'#111111',ink:[255,255,255]},
-  {id:'kalimba',bg:'#ece6dc',ink:[40,36,30]},
-  {id:'steel_drums',bg:'#2f4652',ink:[240,245,248]},
-  {id:'vibraphone',bg:'#38344a',ink:[240,238,250]},
-  {id:'music_box',bg:'#ead9dc',ink:[60,40,48]},
-  {id:'pan_flute',bg:'#34463b',ink:[236,244,238]},
-  {id:'lead_2_sawtooth',bg:'#d8cfe0',ink:[45,35,60]},
-  {id:'taiko_drum',bg:'#4a302b',ink:[248,236,230]},
-  {id:'woodblock',bg:'#e4d6bb',ink:[55,45,28]},
-  {id:'bird_tweet',bg:'#d6e4ea',ink:[30,48,58]},
-];
-let inst=0;
-const buffers={};
-function loadInstr(i){
-  const it=INSTR[i];if(buffers[it.id])return buffers[it.id];
-  return buffers[it.id]=fetch(SF+it.id+'-mp3/C4.mp3').then(r=>r.arrayBuffer()).then(b=>new Promise((ok,no)=>ac.decodeAudioData(b,ok,no))).catch(()=>null);
+// ====== zvuk: společné ======
+const SCALE=[0,2,4,7,9];
+const semisOf=k=>12*Math.floor(k/5)+SCALE[((k%5)+5)%5];
+const volOf=v=>Math.pow(v/100,1.5);
+const BEAT=.375;
+function initSound(){
+  const comp=ac.createDynamicsCompressor();comp.threshold.value=-30;comp.knee.value=6;comp.ratio.value=10;comp.attack.value=.002;comp.release.value=.2;
+  const out=ac.createGain();out.gain.value=5;
+  const clip=ac.createWaveShaper();const c=new Float32Array(2048);for(let i=0;i<2048;i++){const x=i/1023.5-1;c[i]=Math.tanh(1.8*x)/Math.tanh(1.8)}clip.curve=c;
+  vol=ac.createGain();vol.gain.value=volOf($('ot-vol').value);
+  comp.connect(out).connect(clip).connect(vol).connect(ac.destination);
+  master=comp;
+  noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
 }
-function nextInstr(){
-  inst=(inst+1)%INSTR.length;
-  document.body.style.background=INSTR[inst].bg;
-  wave={x:gx,y:gy,t:performance.now()}; // výrazná vlna přes celou mřížku
-  loadInstr(inst);
+const env=(t,peak,a,dur)=>{const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(.0008,t+dur);return g};
+const osc=(t,type,f,dest,stop)=>{const o=ac.createOscillator();o.type=type;o.frequency.value=f;o.connect(dest);o.start(t);o.stop(t+stop);return o};
+const noise=(t,dur,dest)=>{const n=ac.createBufferSource();n.buffer=noiseBuf;n.connect(dest);n.start(t,Math.random(),dur);return n};
+const shaper=k=>{const s=ac.createWaveShaper();const c=new Float32Array(512);for(let i=0;i<512;i++){const x=i/255.5-1;c[i]=Math.tanh(k*x)}s.curve=c;return s};
+function rng(seed){let s=seed*9301+49297;return()=>{s=(s*9301+49297)%233280;return s/233280}}
+const SF='https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/';
+const buffers={};
+function loadSample(id){if(!buffers[id])buffers[id]=fetch(SF+id+'-mp3/C4.mp3').then(r=>r.arrayBuffer()).then(b=>new Promise((ok,no)=>ac.decodeAudioData(b,ok,no))).catch(()=>null);return buffers[id]}
+async function sample(id,t,f,out,dur=3,g=1){
+  const buf=await loadSample(id);if(!buf)return;
+  const s=ac.createBufferSource();s.buffer=buf;s.playbackRate.value=f/261.63;
+  const e=ac.createGain();e.gain.setValueAtTime(g,t);e.gain.setTargetAtTime(0,t+dur*.6,dur*.15);
+  s.connect(e).connect(out);s.start(Math.max(t,ac.currentTime));s.stop(t+dur);
 }
 
-// --- mřížka: méně bodů ---
+// ====== jedenáct zvuků ======
+const INSTR=[
+ {name:'piano',bg:'#111111',ink:[255,255,255],every:2,base:261.63,play:(t,f,o)=>sample('acoustic_grand_piano',t,f,o,2.5)},
+ {name:'marimba',bg:'#ece6dc',ink:[40,36,30],every:1,base:261.63,play:(t,f,o)=>sample('marimba',t,f,o,1.5)},
+ {name:'ptáci',bg:'#dbe7dc',ink:[30,52,36],every:2,base:261.63,play:(t,f,o,d,n)=>{
+   // každý bod má svého ptáka: vzorec zpěvu je daný polohou bodu
+   const r=rng(d.i*17+3),rr=Math.random,ratio=Math.sqrt(f/261.63);
+   const chirps=2+Math.floor(r()*4),f0=(1800+r()*2600)*ratio,sweep=.5+r()*1.4,len=.035+r()*.09,gap=.05+r()*.09,trill=r()<.4;
+   for(let i=0;i<chirps;i++){
+     const ts=t+i*gap+rr()*.01,g=env(ts,.55,.006,len+.03);g.connect(o);
+     const ob=ac.createOscillator();ob.type='sine';
+     const a=f0*(1+(rr()-.5)*.08)*(trill&&i%2?1.25:1);
+     ob.frequency.setValueAtTime(a,ts);ob.frequency.exponentialRampToValueAtTime(a*sweep,ts+len);
+     ob.connect(g);ob.start(ts);ob.stop(ts+len+.05);
+   }}},
+ {name:'cinkání',bg:'#2f4652',ink:[240,245,248],every:1,base:523.25,play:(t,f,o)=>sample('tinkle_bell',t,f,o,2)},
+ {name:'šplouchání',bg:'#cfe1e8',ink:[24,50,62],every:2,base:261.63,play:(t,f,o,d)=>{
+   const ratio=f/261.63,r=Math.random;
+   const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=900*ratio+r()*400;bp.Q.value=1.2;
+   const g=env(t,.5,.005,.35);noise(t,.4,bp);bp.connect(g).connect(o);
+   const bubbles=2+Math.floor(r()*4);
+   for(let i=0;i<bubbles;i++){const ts=t+.03+r()*.25,fb=(350+r()*500)*ratio,gb=env(ts,.45,.003,.09);gb.connect(o);
+     const ob=ac.createOscillator();ob.frequency.setValueAtTime(fb,ts);ob.frequency.exponentialRampToValueAtTime(fb*2.6,ts+.06);ob.connect(gb);ob.start(ts);ob.stop(ts+.1)}
+   }},
+ {name:'hardcore synťák',bg:'#3a2a3f',ink:[255,220,245],every:.5,base:130.81,play:(t,f,o)=>{
+   const lp=ac.createBiquadFilter();lp.type='lowpass';lp.Q.value=13;lp.frequency.setValueAtTime(6000,t);lp.frequency.exponentialRampToValueAtTime(260,t+.16);
+   const s=shaper(6),g=env(t,.7,.002,.19);
+   for(const [ty,m,det] of [['sawtooth',1,-12],['sawtooth',1,12],['square',.5,0]]){const ob=osc(t,ty,f*m,lp,.2);ob.detune.value=det}
+   lp.connect(s).connect(g).connect(o);
+   }},
+ {name:'triangl',bg:'#ede8f2',ink:[60,48,80],every:4,base:1046.5,play:(t,f,o)=>{
+   const parts=[[1,1],[2.76,.5],[5.4,.32],[8.93,.18],[13.3,.08]];
+   for(const [m,a] of parts){const g=env(t,.22*a,.002,2.6);g.connect(o);osc(t,'sine',f*m,g,2.7)}
+   const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=6000;const gn=env(t,.15,.001,.03);noise(t,.04,hp);hp.connect(gn).connect(o);
+   }},
+ {name:'death metal kytara',bg:'#2a1414',ink:[255,200,190],every:1,base:130.81,play:(t,f,o)=>{
+   // power chord: základ, kvinta a oktáva dolů, a ještě víc zkreslení
+   const s=shaper(9),lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=3800;
+   const g=ac.createGain();g.gain.value=.35;s.connect(lp).connect(g).connect(o);
+   for(const m of [1,1.4983,.5])sample('distortion_guitar',t,f*m,s,.45,.9);
+   }},
+ {name:'smyčce',bg:'#e9dfd2',ink:[70,50,30],every:4,base:261.63,play:(t,f,o)=>sample('string_ensemble_1',t,f,o,2.2)},
+ {name:'nákladní loď',bg:'#2c3438',ink:[230,236,238],every:8,base:98,play:(t,f,o)=>{
+   const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1100;
+   const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.55,t+.18);g.gain.setValueAtTime(.55,t+1.7);g.gain.exponentialRampToValueAtTime(.0008,t+2.3);
+   for(const [m,det] of [[1,0],[1,9],[1.26,0],[2,5]])osc(t,'sawtooth',f*m,lp,2.4).detune.value=det;
+   lp.connect(g).connect(o);
+   }},
+ {name:'tibetská mísa',bg:'#3d3524',ink:[250,236,200],every:8,base:220,play:(t,f,o)=>{
+   const parts=[[1,1],[1.003,.8],[2.71,.4],[2.715,.3],[5.15,.18],[8.2,.08]];
+   for(const [m,a] of parts){const g=env(t,.28*a,.03,6);g.connect(o);osc(t,'sine',f*m,g,6.1)}
+   }},
+];
+let inst=0;
+function nextInstr(){inst=(inst+1)%INSTR.length;document.body.style.background=INSTR[inst].bg}
+
+// jedna nota (případně akord podle prstů) na bodu d
+let voices=1;
+const CHORD=[0,2,4,5,7]; // stupně pentatoniky nad základem
+function play(d){
+  const it=INSTR[inst],t=ac.currentTime+.01;
+  const out=ac.createGain();out.gain.value=1/Math.sqrt(voices);out.connect(master);
+  // ozvěna podle řady: nahoře hodně, uprostřed trochu, dole nic
+  const wet=[.65,.3,0][d.r];
+  if(wet>0){
+    const dl=ac.createDelay(1),fb=ac.createGain(),wg=ac.createGain(),lp=ac.createBiquadFilter();
+    dl.delayTime.value=BEAT*.8;fb.gain.value=.25+wet*.5;wg.gain.value=wet;lp.type='lowpass';lp.frequency.value=3200;
+    out.connect(dl);dl.connect(lp).connect(fb).connect(dl);dl.connect(wg).connect(master);
+    setTimeout(()=>{try{dl.disconnect();fb.disconnect()}catch(e){}},9000);
+  }
+  const k=2*d.c-5; // sloupce zleva doprava: -5,-3,-1,1,3,5 stupňů
+  for(let v=0;v<voices;v++){
+    const f=it.base*Math.pow(2,semisOf(k+CHORD[v])/12);
+    it.play(t+v*.012,f,out,d,v);
+  }
+  d.pulse=1;
+}
+
+// ====== mřížka 6 × 3 ======
 function layout(){
   W=innerWidth;H=innerHeight;const dpr=devicePixelRatio||1;
   cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-  const m=Math.round(Math.min(W,H)*0.09);
-  cols=W>H?7:5;sp=(W-2*m)/(cols-1);
-  const n=Math.max(3,Math.round((H-2*m)/sp)+1);
-  dots=[];for(let r=0;r<n;r++){const y=n>1?m+r*(H-2*m)/(n-1):H/2;for(let c=0;c<cols;c++)dots.push({x:m+c*sp,y,c,r,rows:n,e:0,g:0})}
+  const mx=Math.round(W*0.1),my=Math.round(H*0.16);
+  dots=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)dots.push({i:r*COLS+c,c,r,x:mx+c*(W-2*mx)/(COLS-1),y:my+r*(H-2*my)/(ROWS-1),e:0,g:0,pulse:0});
   active=-1;
 }
-
-// --- výběr bodu: zvuk jen u bodu, ke kterému je hlava chvíli natočená ---
 let cand=-1,candSince=0,active=-1,lastNote=0;
-const REPEAT=.75;
 function pick(now){
-  if(!on||calibrating){cand=-1;active=-1;return}
+  if(!on||calibrating||silent){cand=-1;active=-1;return}
   let bi=0,bd=1e9;dots.forEach((d,i)=>{const q=(d.x-gx)**2+(d.y-gy)**2;if(q<bd){bd=q;bi=i}});
   if(bi!==cand){cand=bi;candSince=now}
-  if(now-candSince>220&&active!==cand){active=cand;play(dots[active]);lastNote=now}
-  else if(active>=0&&now-lastNote>REPEAT*1000){play(dots[active]);lastNote=now}
+  const every=INSTR[inst].every*BEAT*1000;
+  if(now-candSince>200&&active!==cand){active=cand;play(dots[active]);lastNote=now}
+  else if(active>=0&&now-lastNote>every){play(dots[active]);lastNote=now}
 }
-
 function draw(){
   requestAnimationFrame(draw);
   const now=performance.now();pick(now);
   ctx.clearRect(0,0,W,H);
-  const [ir,ig,ib]=INSTR[inst].ink,sig=sp*0.7;
-  const col=(k,a=1)=>`rgba(${128+(ir-128)*k},${128+(ig-128)*k},${128+(ib-128)*k},${a})`;
-  let wr=-1;if(wave){const p=(now-wave.t)/900;if(p>1)wave=null;else wr=p*Math.hypot(W,H)}
+  const [ir,ig,ib]=INSTR[inst].ink,sig=Math.min(W,H)*0.18,dim=silent?.35:1;
+  const col=(k,a=1)=>`rgba(${128+(ir-128)*k},${128+(ig-128)*k},${128+(ib-128)*k},${a*dim})`;
   dots.forEach((d,i)=>{
-    const near=on&&!calibrating?Math.exp(-((d.x-gx)**2+(d.y-gy)**2)/(2*sig*sig)):0;
+    const near=on&&!calibrating&&!silent?Math.exp(-((d.x-gx)**2+(d.y-gy)**2)/(2*sig*sig)):0;
     d.g+=(near-d.g)*0.12;
-    const t=i===active?1:0;d.e+=(t-d.e)*(t>d.e?0.14:0.08);
-    let w=0;if(wr>=0){const dd=Math.abs(Math.hypot(d.x-wave.x,d.y-wave.y)-wr);w=Math.max(0,1-dd/70)}
-    const k=Math.min(1,Math.max(d.e,d.g*0.45,w));
-    ctx.fillStyle=col(k);
-    ctx.beginPath();ctx.arc(d.x,d.y,3+d.g*5+d.e*34+w*10,0,7);ctx.fill();
+    const t=i===active?1:0;d.e+=(t-d.e)*(t>d.e?0.14:0.08);d.pulse*=0.88;
+    const k=Math.min(1,Math.max(d.e,d.g*0.4));
+    const R=4+d.g*6+d.e*40+d.pulse*14*d.e;
+    ctx.fillStyle=col(k);ctx.beginPath();ctx.arc(d.x,d.y,R,0,7);ctx.fill();
+    if(i===active&&voices>1){ // malé tečky kolem = počet tónů v akordu
+      for(let v=0;v<voices;v++){const a=-Math.PI/2+v*2*Math.PI/voices,rr=R+12;ctx.beginPath();ctx.arc(d.x+Math.cos(a)*rr,d.y+Math.sin(a)*rr,3,0,7);ctx.fill()}
+    }
   });
-  ripples=ripples.filter(r=>now-r.t<900);
-  for(const r of ripples){const p=(now-r.t)/900;ctx.strokeStyle=col(1,(1-p)*.6);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,38+p*70,0,7);ctx.stroke()}
-  if(calibrating&&curTarget){ // obyčejný kroužek, který se stahuje k bodu
+  if(calibrating&&curTarget){
     const p=Math.min(1,(now-calStart)/1300);
-    ctx.fillStyle=col(1);ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],5,0,7);ctx.fill();
-    ctx.strokeStyle=col(1);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],8+46*(1-p),0,7);ctx.stroke();
+    ctx.fillStyle=col(1);ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],6,0,7);ctx.fill();
+    ctx.strokeStyle=col(1);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],9+46*(1-p),0,7);ctx.stroke();
   }
 }
 
-// --- zvuk: vlevo hluboko, vpravo vysoko; nahoře ozvěna, dole suše ---
-const SCALE=[0,2,4,7,9];
-const volOf=v=>Math.pow(v/100,2);
-function initSound(){
-  const comp=ac.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=6;comp.attack.value=.003;comp.release.value=.2;
-  const out=ac.createGain();out.gain.value=2.2;
-  vol=ac.createGain();vol.gain.value=volOf($('ot-vol').value);
-  comp.connect(out).connect(vol).connect(ac.destination);
-  master=comp;
-}
-function ping(){
-  const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
-  o.frequency.value=880;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+.5);
-  o.connect(g).connect(master);o.start(t);o.stop(t+.55);
-}
-async function play(d){
-  const buf=await loadInstr(inst);if(!buf)return;
-  const t=ac.currentTime;
-  // výška podle sloupce: zleva doprava stoupá po pentatonice kolem C4
-  const k=2*(d.c-Math.floor(cols/2)); // každý sloupec o dva stupně, ať je rozdíl slyšet
-  const semis=12*Math.floor(k/5)+SCALE[((k%5)+5)%5];
-  const src=ac.createBufferSource();src.buffer=buf;src.playbackRate.value=Math.pow(2,semis/12);
-  const g=ac.createGain();g.gain.setValueAtTime(.9,t);g.gain.setTargetAtTime(0,t+1.2,.25);
-  src.connect(g).connect(master);
-  // ozvěna podle řady: nahoře hodně, dole žádná
-  const top=d.rows>1?1-d.r/(d.rows-1):.5,wet=top*.7;
-  if(wet>.03){
-    const dl=ac.createDelay(1),fb=ac.createGain(),wg=ac.createGain(),lp=ac.createBiquadFilter();
-    dl.delayTime.value=.3;fb.gain.value=.2+wet*.55;wg.gain.value=wet;lp.type='lowpass';lp.frequency.value=3000;
-    g.connect(dl);dl.connect(lp).connect(fb).connect(dl);dl.connect(wg).connect(master);
-    setTimeout(()=>{try{dl.disconnect();fb.disconnect()}catch(e){}},7000);
-  }
-  src.start(t);src.stop(t+3);
-  ripples.push({x:d.x,y:d.y,t:performance.now()});
-}
-
-// --- směr hlavy ---
+// ====== směr hlavy ======
 function feats(r){
   const L=r.faceLandmarks[0],p=i=>L[i];
   let yaw,pitch;
@@ -169,7 +205,6 @@ function feats(r){
   else{const fw=Math.hypot(p(234).x-p(454).x,p(234).y-p(454).y)||1;yaw=(p(1).x-(p(234).x+p(454).x)/2)/fw;pitch=(p(1).y-(p(10).y+p(152).y)/2)/fw}
   return [1,yaw,pitch,p(1).x,p(1).y];
 }
-// bez kalibrace: hrubý odhad (obraz kamery je zrcadlový)
 function rough(f){return [W*(0.5-f[1]*2.2),H*(0.5-f[2]*2.6)]}
 function apply(f){if(!model)return rough(f);const n=f.map((v,i)=>i?(v-model.mu[i])/model.sd[i]:1);const d=c=>c.reduce((s,v,i)=>s+v*n[i],0);return [d(model.cx),d(model.cy)]}
 function solve(A,b){
@@ -188,7 +223,7 @@ function fit(){
   const n=rowsF[0].length,mu=Array(n).fill(0),sd=[1,.15,.12,.05,.05];
   for(let i=1;i<n;i++)mu[i]=rowsF.reduce((s,r)=>s+r[i],0)/rowsF.length;
   const X=rowsF.map(r=>r.map((v,i)=>i?(v-mu[i])/sd[i]:1));
-  const USE=[[0,1,3],[0,2,4]]; // x z natočení do stran, y z kývnutí nahoru/dolů
+  const USE=[[0,1,3],[0,2,4]];
   const axis=k=>{
     const idx=USE[k],m=idx.length;
     const A=Array.from({length:m},()=>Array(m).fill(0)),b=Array(m).fill(0);
@@ -203,32 +238,53 @@ async function calibrate(){
   if(calibrating)return;
   calibrating=true;calDone=true;samples=[];document.body.classList.add('cal');
   say('Natoč hlavu k bodu');
-  const m=Math.round(Math.min(W,H)*0.09);
-  const pts=[[W/2,H/2],[m,m],[W-m,m],[W-m,H-m],[m,H-m]];
+  const c=i=>[dots[i].x,dots[i].y];
+  const pts=[[W/2,H/2],c(0),c(COLS-1),c(dots.length-1),c(dots.length-COLS)];
   for(const pt of pts){curTarget=pt;calStart=performance.now();await wait(1300)}
   curTarget=null;document.body.classList.remove('cal');
-  if(new Set(samples.map(s=>s.t)).size>=4){fit();say('Hotovo',1500);try{localStorage.setItem('ocni-hlava1',JSON.stringify({model,w:W,h:H}))}catch(e){}}
-  else say('Obličej nebyl vidět, klepni na zaměřovač a zkus znovu',3500);
+  if(new Set(samples.map(s=>s.t)).size>=4){fit();say('Hotovo',1500);try{localStorage.setItem('ocni-hlava2',JSON.stringify({model,w:W,h:H}))}catch(e){}}
+  else say('Obličej nebyl vidět, klepni na notičku a zkus znovu',3500);
   calibrating=false;
+}
+
+// ====== prsty: kolik je zdvižených ======
+let fingerHist=[];
+function countFingers(L){
+  const d=(a,b)=>Math.hypot(L[a].x-L[b].x,L[a].y-L[b].y),palm=d(0,9)||1;
+  let n=0;for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]])if(d(0,tip)>d(0,pip)*1.12)n++;
+  if(d(4,17)>d(3,17)*1.05&&d(4,5)>palm*.5)n++;
+  return n;
+}
+function updateHands(ts){
+  if(!hl)return;
+  const r=hl.detectForVideo(video,ts);
+  const n=r.landmarks&&r.landmarks.length?countFingers(r.landmarks[0]):0;
+  fingerHist.push(n);if(fingerHist.length>8)fingerHist.shift();
+  const freq={};fingerHist.forEach(v=>freq[v]=(freq[v]||0)+1);
+  const best=+Object.keys(freq).sort((a,b)=>freq[b]-freq[a])[0];
+  voices=Math.max(1,Math.min(5,best||1));
 }
 
 function loop(){
   requestAnimationFrame(loop);
   if(!fl||video.readyState<2||video.currentTime===lastT)return;
-  lastT=video.currentTime;
-  const r=fl.detectForVideo(video,performance.now());
+  lastT=video.currentTime;frameN++;
+  const ts=performance.now();
+  if(frameN%2===0)updateHands(ts);
+  const r=fl.detectForVideo(video,ts);
   if(!r.faceLandmarks||!r.faceLandmarks.length){on=false;if(!calibrating)say('Nevidím obličej');return}
   if(msg.textContent==='Nevidím obličej')say('');
   if(!model&&!calDone)calibrate();
   const bs={};for(const c of r.faceBlendshapes[0].categories)bs[c.categoryName]=c.score;
-  const blink=Math.min(bs.eyeBlinkLeft,bs.eyeBlinkRight),now=performance.now();
+  const blink=Math.min(bs.eyeBlinkLeft,bs.eyeBlinkRight),now=ts;
 
-  // mrknutí oběma očima přepne nástroj
+  // rychlé mrknutí = další zvuk; zavřené oči déle = ticho
   if(!closed&&blink>0.5){closed=true;closedAt=now}
   else if(closed&&blink<0.3){
-    closed=false;const dur=now-closedAt;
-    if(!calibrating&&dur>50&&dur<600&&now-lastBlink>350){lastBlink=now;nextInstr()}
+    closed=false;const dur=now-closedAt;silent=false;
+    if(!calibrating&&dur>50&&dur<450&&now-lastBlink>350){lastBlink=now;nextInstr()}
   }
+  if(closed&&now-closedAt>500)silent=true;
   if(closed||blink>0.25){
     if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-200)||hist[hist.length-1];if(back){gx=back.x;gy=back.y}}
     return;
@@ -244,16 +300,21 @@ function loop(){
   hist.push({t:now,x:gx,y:gy});while(hist.length&&hist[0].t<now-1000)hist.shift();
 }
 
-async function loadFace(){
+async function loadVision(){
   say('Načítám rozpoznávání obličeje…');
   try{
-    const {FaceLandmarker,FilesetResolver}=await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14");
-    const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-    const opts=d=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true});
-    try{fl=await FaceLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){fl=await FaceLandmarker.createFromOptions(fs,opts('CPU'))}
+    const V="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+    const {FaceLandmarker,HandLandmarker,FilesetResolver}=await import(V);
+    const fs=await FilesetResolver.forVisionTasks(V+"/wasm");
+    const M="https://storage.googleapis.com/mediapipe-models/";
+    const fo=d=>({baseOptions:{modelAssetPath:M+"face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true});
+    try{fl=await FaceLandmarker.createFromOptions(fs,fo('GPU'))}catch(e){fl=await FaceLandmarker.createFromOptions(fs,fo('CPU'))}
     if(msg.textContent.startsWith('Načítám'))say('');
     loop();
-  }catch(e){say('Rozpoznávání obličeje se nenačetlo: '+(e.message||e))}
+    // ruce se načtou až potom, ať obličej nečeká
+    const ho=d=>({baseOptions:{modelAssetPath:M+"hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:d},runningMode:'VIDEO',numHands:1});
+    try{hl=await HandLandmarker.createFromOptions(fs,ho('GPU'))}catch(e){try{hl=await HandLandmarker.createFromOptions(fs,ho('CPU'))}catch(e2){}}
+  }catch(e){say('Rozpoznávání se nenačetlo: '+(e.message||e))}
 }
 async function startCam(){
   try{
@@ -265,11 +326,12 @@ async function startCam(){
 
 $('ot-go').onclick=()=>{
   ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
-  initSound();ping();
+  initSound();
+  {const t=ac.currentTime,g=env(t,.3,.01,.5);g.connect(master);osc(t,'sine',880,g,.55)} // pípnutí: zvuk jde
   $('ot-start').remove();
-  for(let i=0;i<INSTR.length;i++)loadInstr(i);
-  try{const s=JSON.parse(localStorage.getItem('ocni-hlava1')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
-  startCam();loadFace();
+  for(const id of ['acoustic_grand_piano','marimba','tinkle_bell','distortion_guitar','string_ensemble_1'])loadSample(id);
+  try{const s=JSON.parse(localStorage.getItem('ocni-hlava2')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
+  startCam();loadVision();
 };
 $('ot-bCal').onclick=()=>{calDone=true;calibrate()};
 $('ot-vol').oninput=e=>{if(vol)vol.gain.setTargetAtTime(volOf(e.target.value),ac.currentTime,.03)};
