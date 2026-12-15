@@ -234,37 +234,34 @@ function sizeLayers(){
   low.width=Math.ceil(W/SC);low.height=Math.ceil(H/SC);img=lowc.createImageData(low.width,low.height);makeGrain();
 }
 let field=null;
-// voda na tmavé ploše: tělo skoro průhledné, tvar kreslí tenké světlé odlesky na okraji
-function renderLiquid(balls,alpha,tint){
+// jedna hladká tekutina: tvar z polí kapek, světlo jako jeden společný přechod (žádné hrbolky uvnitř)
+function renderLiquid(balls,alpha){
   const lw=low.width,lh=low.height,d=img.data;
   const bl=balls.map(b=>({x:b.x/SC,y:b.y/SC,r2:(b.r/SC)**2}));
-  let x0=lw,y0=lh,x1=0,y1=0;for(const b of balls){const m=b.r*2;x0=Math.min(x0,(b.x-m)/SC);y0=Math.min(y0,(b.y-m)/SC);x1=Math.max(x1,(b.x+m)/SC);y1=Math.max(y1,(b.y+m)/SC)}
+  let x0=lw,y0=lh,x1=0,y1=0;for(const b of balls){const m=b.r*2.2;x0=Math.min(x0,(b.x-m)/SC);y0=Math.min(y0,(b.y-m)/SC);x1=Math.max(x1,(b.x+m)/SC);y1=Math.max(y1,(b.y+m)/SC)}
   x0=Math.max(0,x0|0);y0=Math.max(0,y0|0);x1=Math.min(lw-1,x1|0);y1=Math.min(lh-1,y1|0);
   d.fill(0);
-  const [tr,tg,tb]=tint||[0,0,0],ss=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
   for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-    let f=0,gx=0,gy=0;
-    for(const b of bl){const dx=x-b.x,dy=y-b.y,q=dx*dx+dy*dy+.3,v=b.r2/q;f+=v;gx-=2*v*dx/q;gy-=2*v*dy/q}
+    let f=0;for(const b of bl){const dx=x-b.x,dy=y-b.y;f+=b.r2/(dx*dx+dy*dy+.3)}
     if(f<.9)continue;
-    const gl=Math.hypot(gx,gy)+1e-6,ox=-gx/gl,oy=-gy/gl; // směr ven z kapky
-    const band=1-ss(1.0,1.45,f); // úzký pruh u okraje
-    const lit=Math.max(0,-.6*ox-.8*oy),back=Math.max(0,.6*ox+.8*oy);
-    const rim=band*(.18+.95*Math.pow(lit,1.6)+.35*back*back);
-    const body=tint?.55:.3,A=Math.min(1,body+rim)*ss(.9,1,f);
-    const c=(k,base)=>Math.min(255,(rim*245+body*base*(1-rim))/Math.max(.01,body+rim));
-    const i=(y*lw+x)*4;
-    d[i]=c(0,tr);d[i+1]=c(1,tg);d[i+2]=c(2,tb);d[i+3]=A*255*alpha;
+    const t=Math.min(1,Math.max(0,(f-.95)/1.1)),edge=t*t*(3-2*t); // jen u okraje tmavne, uvnitř je rovnoměrné
+    const v=255*(.55+.45*edge),i=(y*lw+x)*4;
+    d[i]=d[i+1]=d[i+2]=v;d[i+3]=Math.min(1,(f-.9)/.12)*255*alpha;
   }
   lowc.putImageData(img,0,0);
-  const dpr=devicePixelRatio||1;
-  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
-  ctx.drawImage(low,0,0,lw*SC*dpr,lh*SC*dpr);ctx.restore();
-  // malé lesklé odlesky na horní straně
-  for(const b of balls.slice(0,1).concat(balls.slice(2))){
-    if(b.r<6)continue;const gxp=b.x-b.r*.42,gyp=b.y-b.r*.48,r=b.r*.16;
-    const g=ctx.createRadialGradient(gxp,gyp,0,gxp,gyp,r);g.addColorStop(0,`rgba(255,255,255,${.85*alpha})`);g.addColorStop(1,'rgba(255,255,255,0)');
-    ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(gxp,gyp,r*1.4,r,-.6,0,7);ctx.fill();
-  }
+  const dpr=devicePixelRatio||1,R=Math.sqrt(balls.reduce((s,b)=>s+b.r*b.r,0));
+  let cx=0,cy=0,ws=0;for(const b of balls){const w=b.r*b.r;cx+=b.x*w;cy+=b.y*w;ws+=w}cx/=ws;cy/=ws;
+  lctx.setTransform(1,0,0,1,0,0);lctx.clearRect(0,0,lay.width,lay.height);
+  lctx.setTransform(dpr,0,0,dpr,0,0);
+  const g=lctx.createRadialGradient(cx-R*.35,cy-R*.45,R*.05,cx,cy,R*1.9);
+  g.addColorStop(0,'#fbfbfb');g.addColorStop(.45,'#d2d2d2');g.addColorStop(1,'#7a7a7a');
+  lctx.fillStyle=g;lctx.fillRect(0,0,W,H);
+  lctx.setTransform(1,0,0,1,0,0);lctx.imageSmoothingEnabled=true;lctx.imageSmoothingQuality='high';
+  lctx.globalCompositeOperation='destination-in';lctx.drawImage(low,0,0,lw*SC*dpr,lh*SC*dpr);
+  lctx.globalCompositeOperation='multiply';lctx.drawImage(low,0,0,lw*SC*dpr,lh*SC*dpr);
+  lctx.globalCompositeOperation='source-over';
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.shadowColor='rgba(0,0,0,.3)';ctx.shadowBlur=24*dpr;ctx.shadowOffsetX=5*dpr;ctx.shadowOffsetY=9*dpr;
+  ctx.drawImage(lay,0,0);ctx.restore();
 }
 function draw(){
   requestAnimationFrame(draw);
@@ -294,9 +291,9 @@ function draw(){
   // barevné kuličky = tóny přidané prsty: stejná textura jako velká koule, bez stínu
   const extra=voices-1,cx=blob.x*.7+blob.tx*.3,cy=blob.y*.7+blob.ty*.3;
   for(let v=0;v<extra;v++){
-    const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/4000,rr=sz+48;
-    const x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr,h=BALL[v];
-    renderLiquid([{x,y,r:30},{x,y,r:.1},{x,y,r:.1}],blob.a*dim,[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]);
+    const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/4000,rr=sz+44;
+    const x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr,spr=ballSprite(BALL[v]);
+    ctx.globalAlpha=blob.a*dim;ctx.drawImage(spr,x-33,y-33,66,66);ctx.globalAlpha=1;
   }
   if(calibrating&&curTarget){
     const p=Math.min(1,(now-calStart)/1300);
