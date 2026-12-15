@@ -8,30 +8,22 @@
 :root{color-scheme:dark;--g:#808080}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;background:#000;color:#fff;font:15px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
-.gp{position:fixed;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--g);transition:transform .2s,background .2s;pointer-events:none}
-.gp.hot{background:#bbb;transform:scale(1.8)}
-.gp.target{background:#fff;transform:scale(2.6)}
-.gp.target::after{content:"";position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border:1px solid #fff;border-radius:50%;animation:shrink var(--dur,1.4s) linear forwards}
-@keyframes shrink{from{transform:scale(1);opacity:0}15%{opacity:1}to{transform:scale(.08);opacity:1}}
-#ot-dot{position:fixed;left:0;top:0;width:96px;height:96px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);box-shadow:0 0 30px rgba(255,255,255,.3);transition:opacity .3s}
-body.cal #ot-dot{opacity:0}
+body{transition:background .35s}
+#ot-cv{position:fixed;inset:0;width:100%;height:100%}
 #ot-ui{position:fixed;left:0;right:0;bottom:0;padding:10px 16px max(12px,env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:center;gap:18px;transition:opacity .3s}
 body.cal #ot-ui{opacity:0;pointer-events:none}
 #ot-bCal{width:44px;height:44px;padding:0;border:0;background:none;color:var(--g);display:grid;place-items:center}
-#ot-bCal:active{color:#fff}
 #ot-vol{width:150px;height:44px;touch-action:auto;accent-color:var(--g)}
-#ot-msg{position:fixed;left:0;right:0;top:max(14px,env(safe-area-inset-top));text-align:center;padding:0 16px;color:var(--g);font-size:14px;letter-spacing:.02em;pointer-events:none}
+#ot-msg{position:fixed;left:0;right:0;top:max(14px,env(safe-area-inset-top));text-align:center;padding:0 16px;color:var(--g);font-size:14px;pointer-events:none}
 #ot-start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#000;z-index:5}
 #ot-start h1{font-size:34px;font-weight:600}
 #ot-start p{color:#aaa;max-width:420px}
 #ot-go{font:inherit;font-size:18px;padding:14px 28px;background:#fff;color:#000;border:0;border-radius:24px;min-height:44px}
 video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div id="ot-grid"></div>
-<div id="ot-dot"></div>
+<canvas id="ot-cv"></canvas>
 <div id="ot-msg"></div>
 <video id="ot-cam" playsinline muted autoplay></video>
 <div id="ot-ui">
@@ -40,8 +32,8 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 </div>
 <div id="ot-start">
   <h1>Oční tečka</h1>
-  <p>Bílá tečka jde tam, kam se díváš. Každá řada šedých bodů má svůj tón: nahoře vysoko, dole nízko. Mrknutím oběma očima nebo zatřesením telefonu přepneš nástroj: marimba, psytrance, havrani.</p>
-  <p>Dívej se na šedé body, ne na tečku. Drž telefon v klidu asi 30–40 cm od obličeje, ve světle. Na začátku se postupně rozsvítí všechny body: sleduj vždy ten rozsvícený.</p>
+  <p>Body mřížky rostou tam, kam se díváš. Nahoře hrají vysoko, dole nízko. Mrknutím oběma očima změníš barvy, zatřesením telefonu nástroj.</p>
+  <p>Drž telefon v klidu asi 30–40 cm od obličeje, ve světle. Na začátku se postupně rozsvítí patnáct bodů: sleduj vždy ten rozsvícený.</p>
   <button id="ot-go">Spustit kameru</button>
 </div>
 
@@ -49,129 +41,148 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 import {FaceLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 {
 const $=id=>document.getElementById(id);
-const dot=$('ot-dot'),msg=$('ot-msg'),video=$('ot-cam');
-const R=48;
-let fl=null,ac=null,bus=null,vol=null,noiseBuf=null,lastT=-1;
-let model=null,calibrating=false,samples=[],curTarget=null;
-let sx=innerWidth/2,sy=innerHeight/2,on=false,next=0;
+const cv=$('ot-cv'),ctx=cv.getContext('2d'),msg=$('ot-msg'),video=$('ot-cam');
+let fl=null,ac=null,bus=null,echo=null,vol=null,noiseBuf=null,lastT=-1;
+let model=null,calibrating=false,samples=[],curTarget=null,calStart=0;
+let gx=innerWidth/2,gy=innerHeight/2,on=false,next=0;
 let closed=false,closedAt=0,lastBlink=0,hist=[],frozen=false,holdUntil=0;
-let pts=[],rows=[],els=[],hotEl=null,msgTimer=null;
+let W=0,H=0,dots=[],rows=[],calPts=[],sp=0,msgTimer=null;
 const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTimeout(()=>{if(!calibrating)msg.textContent=''},ms)};
 
-// --- mřížka: 3 sloupce, krajní body skoro v rozích ---
-function grid(){
-  const W=innerWidth,H=innerHeight,m=Math.round(Math.min(W,H)*0.07);
-  const xs=[m,W/2,W-m],sp=(W-2*m)/2;
-  const n=Math.max(3,Math.round((H-2*m)/sp)+1);
+// --- barvy: mrknutí přepíná černou, bílou a náhodnou barvu ---
+let theme={bg:'#000',ink:[255,255,255]},themeIdx=0;
+function nextTheme(){
+  themeIdx=(themeIdx+1)%3;
+  if(themeIdx===0)theme={bg:'#000',ink:[255,255,255]};
+  else if(themeIdx===1)theme={bg:'#fff',ink:[0,0,0]};
+  else{const h=Math.floor(Math.random()*360),l=35+Math.random()*30;theme={bg:`hsl(${h} 70% ${l}%)`,ink:l>50?[0,0,0]:[255,255,255]}}
+  document.body.style.background=theme.bg;
+}
+
+// --- hustá mřížka ---
+function layout(){
+  W=innerWidth;H=innerHeight;const dpr=devicePixelRatio||1;
+  cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  const m=Math.round(Math.min(W,H)*0.07),cols=7;
+  sp=(W-2*m)/(cols-1);
+  const n=Math.max(5,Math.round((H-2*m)/sp)+1);
   rows=Array.from({length:n},(_,i)=>m+i*(H-2*m)/(n-1));
-  pts=[];for(const y of rows)for(const x of xs)pts.push([x,y]);
-  const g=$('ot-grid');g.innerHTML='';
-  els=pts.map(([x,y])=>{const e=document.createElement('div');e.className='gp';e.style.left=x+'px';e.style.top=y+'px';g.appendChild(e);return e});
-  hotEl=null;
+  dots=[];for(const y of rows)for(let c=0;c<cols;c++)dots.push({x:m+c*sp,y,e:0});
+  calPts=[];for(let i=0;i<5;i++)for(const x of [m,W/2,W-m])calPts.push([x,m+i*(H-2*m)/4]);
 }
 const rowOf=y=>{let b=0;rows.forEach((r,i)=>{if(Math.abs(r-y)<Math.abs(rows[b]-y))b=i});return b};
+
+function draw(){
+  requestAnimationFrame(draw);
+  ctx.clearRect(0,0,W,H);
+  const [ir,ig,ib]=theme.ink,sig=sp*0.9;
+  for(const d of dots){
+    const t=on&&!calibrating?Math.exp(-((d.x-gx)**2+(d.y-gy)**2)/(2*sig*sig)):0;
+    d.e+=(t-d.e)*(t>d.e?0.05:0.035); // postupně roste, pomalu doznívá
+    const r=2.5+d.e*17,k=d.e;
+    ctx.fillStyle=`rgb(${128+(ir-128)*k},${128+(ig-128)*k},${128+(ib-128)*k})`;
+    ctx.beginPath();ctx.arc(d.x,d.y,r,0,7);ctx.fill();
+  }
+  if(calibrating&&curTarget){ // kalibrační bod se stahujícím se kroužkem
+    const p=Math.min(1,(performance.now()-calStart)/1400);
+    ctx.fillStyle=`rgb(${ir},${ig},${ib})`;ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],6,0,7);ctx.fill();
+    ctx.strokeStyle=`rgba(${ir},${ig},${ib},${Math.min(1,p*5)})`;ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],8+38*(1-p),0,7);ctx.stroke();
+  }
+}
 
 // --- zvuk ---
 const SCALE=[0,2,4,7,9];
 const volOf=v=>Math.pow(v/100,2);
-// tón pro řadu: spodní řada nejníž, každá řada o stupeň pentatoniky výš
-function pitch(base,row){const k=rows.length-1-row,o=Math.floor(k/5);return base*Math.pow(2,o+SCALE[k%5]/12)}
+const step=(base,k)=>base*Math.pow(2,Math.floor(k/5)+SCALE[((k%5)+5)%5]/12);
+const rowStep=()=>rows.length-1-rowOf(gy); // spodní řada = 0
 function initSound(){
   const comp=ac.createDynamicsCompressor();comp.threshold.value=-24;comp.knee.value=6;comp.ratio.value=12;comp.attack.value=.002;comp.release.value=.15;
-  const out=ac.createGain();out.gain.value=4;
-  const clip=ac.createWaveShaper();const cv=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/511.5-1;cv[i]=Math.tanh(2.2*x)/Math.tanh(2.2)}clip.curve=cv;
+  const out=ac.createGain();out.gain.value=3.5;
+  const clip=ac.createWaveShaper();const c=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/511.5-1;c[i]=Math.tanh(2.2*x)/Math.tanh(2.2)}clip.curve=c;
   vol=ac.createGain();vol.gain.value=volOf($('ot-vol').value);
   comp.connect(out).connect(clip).connect(vol).connect(ac.destination);
   bus=comp;
+  // ozvěna pro marimbu: střídavě vlevo a vpravo
+  echo=ac.createGain();
+  const dl=ac.createDelay(1),dr=ac.createDelay(1),fb=ac.createGain(),pl=ac.createStereoPanner(),pr=ac.createStereoPanner(),wet=ac.createGain();
+  dl.delayTime.value=.3;dr.delayTime.value=.3;fb.gain.value=.42;pl.pan.value=-.8;pr.pan.value=.8;wet.gain.value=.5;
+  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=3500;
+  echo.connect(dl);dl.connect(pl).connect(wet);dl.connect(dr);dr.connect(pr).connect(wet);dr.connect(lp).connect(fb).connect(dl);
+  wet.connect(bus);
   noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
   next=ac.currentTime+.1;setInterval(schedule,25);
 }
 function env(t,peak,a,dur){const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(.001,t+dur);return g}
 
-// marimba
-function marimba(t,row){
-  const f=pitch(261.63,row),g=env(t,.9,.004,.9);g.connect(bus);
-  for(const [m,a,d] of [[1,1,.9],[2,.45,.35],[4,.35,.12],[9.9,.12,.05]]){
+// plážová marimba: houpavý motiv kolem tónu řady, s ozvěnou
+const MOTIF=[0,2,4,2,1,3,5,null];let mStep=0;
+function marimba(t){
+  const o=MOTIF[mStep++%MOTIF.length];
+  if(o===null||Math.random()<.12)return .2;
+  const f=step(261.63,rowStep()+o),acc=mStep%4===1?1:.7;
+  const g=env(t,.8*acc,.003,1.1),pan=ac.createStereoPanner();pan.pan.value=(Math.random()-.5)*.6;
+  g.connect(pan);pan.connect(bus);pan.connect(echo);
+  for(const [m,a,d] of [[1,1,1.1],[4,.3,.12],[9.9,.08,.04]]){
     const gg=ac.createGain();gg.gain.setValueAtTime(a,t);gg.gain.exponentialRampToValueAtTime(.001,t+d);gg.connect(g);
-    const o=ac.createOscillator();o.frequency.value=f*m;o.connect(gg);o.start(t);o.stop(t+.95);
+    const os=ac.createOscillator();os.frequency.value=f*m;os.connect(gg);os.start(t);os.stop(t+1.15);
   }
-  return .4;
+  return mStep%2?.24:.18; // lehký swing
 }
-// psytrance: kopák na dobu a valivá basa na zbylé šestnáctiny
-let psyStep=0;
-function psy(t,row){
-  const s=psyStep++%4,six=60/145/4;
+// psytrance: kopák, valivá basa, hajtka na offbeat
+let pStep=0;
+function psy(t){
+  const s=pStep++%4,six=60/145/4;
   if(s===0){
-    const o=ac.createOscillator(),g=env(t,1,.002,.25);
-    o.frequency.setValueAtTime(190,t);o.frequency.exponentialRampToValueAtTime(55,t+.12);
-    o.connect(g).connect(bus);o.start(t);o.stop(t+.3);
+    const o=ac.createOscillator(),g=env(t,1.2,.001,.28);
+    o.frequency.setValueAtTime(220,t);o.frequency.exponentialRampToValueAtTime(48,t+.11);o.connect(g).connect(bus);o.start(t);o.stop(t+.3);
+    const n=ac.createBufferSource();n.buffer=noiseBuf;const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=3000;const ng=env(t,.5,.001,.012);
+    n.connect(hp).connect(ng).connect(bus);n.start(t,0,.02);
   }else{
-    const f=pitch(130.81,row),g=env(t,.55,.003,six*.95);
-    const flt=ac.createBiquadFilter();flt.type='lowpass';flt.Q.value=9;
-    flt.frequency.setValueAtTime(3200,t);flt.frequency.exponentialRampToValueAtTime(260,t+six*.8);
-    for(const det of [-7,7]){const o=ac.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=det;o.connect(flt);o.start(t);o.stop(t+six)}
-    flt.connect(g).connect(bus);
+    const f=step(110,rowStep()),g=env(t,.7,.002,six*.95);
+    const flt=ac.createBiquadFilter();flt.type='lowpass';flt.Q.value=11;
+    flt.frequency.setValueAtTime(s===2?4200:2600,t);flt.frequency.exponentialRampToValueAtTime(220,t+six*.85);
+    const sat=ac.createWaveShaper();const c=new Float32Array(256);for(let i=0;i<256;i++){const x=i/127.5-1;c[i]=Math.tanh(3*x)}sat.curve=c;
+    for(const [type,det,mul] of [['sawtooth',-9,1],['sawtooth',9,1],['square',0,.5]]){const o=ac.createOscillator();o.type=type;o.frequency.value=f*mul;o.detune.value=det;o.connect(flt);o.start(t);o.stop(t+six)}
+    flt.connect(sat).connect(g).connect(bus);
+    if(s===2){const n=ac.createBufferSource();n.buffer=noiseBuf;const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=8000;const hg=env(t,.35,.001,.07);n.connect(hp).connect(hg).connect(bus);n.start(t,Math.random()*.5,.08)}
   }
   return six;
 }
-// havrani: syntetické krákání po skupinkách
-let crowLeft=0;
-function caw(t,f){
-  const dur=.22+Math.random()*.12,g=env(t,.8,.015,dur);
-  const sh=ac.createWaveShaper();const c=new Float32Array(256);for(let i=0;i<256;i++){const x=i/127.5-1;c[i]=Math.tanh(4*x)}sh.curve=c;
-  const b1=ac.createBiquadFilter();b1.type='bandpass';b1.frequency.value=1300;b1.Q.value=2.5;
-  const b2=ac.createBiquadFilter();b2.type='bandpass';b2.frequency.value=2600;b2.Q.value=3;
-  sh.connect(b1).connect(g);sh.connect(b2).connect(g);
-  for(const det of [0,23]){
-    const o=ac.createOscillator();o.type='sawtooth';
-    o.frequency.setValueAtTime(f*1.08,t);o.frequency.linearRampToValueAtTime(f,t+.05);o.frequency.exponentialRampToValueAtTime(f*.82,t+dur);
-    o.detune.value=det;o.connect(sh);o.start(t);o.stop(t+dur+.02);
-  }
-  const n=ac.createBufferSource();n.buffer=noiseBuf;const nb=ac.createBiquadFilter();nb.type='bandpass';nb.frequency.value=1800;nb.Q.value=1.5;
-  const ng=ac.createGain();ng.gain.value=.5;n.connect(nb).connect(ng).connect(g);n.start(t,Math.random()*.5,dur);
-  g.connect(bus);
+const INSTR=[marimba,psy];let inst=0;
+function nextInstr(){inst=(inst+1)%INSTR.length;mStep=0;pStep=0}
+function schedule(){
+  const now=ac.currentTime;
+  if(next<now)next=now+.02;
+  while(next<now+.12)next+= on&&!calibrating ? INSTR[inst](next) : .1;
 }
-function crows(t,row){
-  if(crowLeft<=0){crowLeft=1+Math.floor(Math.random()*3);return .5+Math.random()*1.1}
-  crowLeft--;caw(t,pitch(330,row));
-  return crowLeft? .34+Math.random()*.08 : .3;
-}
-const INSTR=[{name:'marimba',fn:marimba},{name:'psytrance',fn:psy},{name:'havrani',fn:crows}];
-let inst=0;
-function nextInstr(){inst=(inst+1)%INSTR.length;psyStep=0;crowLeft=0;say(INSTR[inst].name,1500)}
 
 // --- zatřesení telefonem přepne nástroj ---
 let peaks=[],lastShake=0,shakeHold=0;
 function onMotion(e){
-  const a=e.acceleration&&e.acceleration.x!=null?e.acceleration:null;
-  let mag;
+  const a=e.acceleration&&e.acceleration.x!=null?e.acceleration:null;let mag;
   if(a)mag=Math.hypot(a.x,a.y,a.z);
   else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;mag=Math.abs(Math.hypot(g.x,g.y,g.z)-9.81)}
   const now=performance.now();
-  if(mag>13){peaks.push(now);shakeHold=now+700} // telefon se hýbe: tečku na chvíli nechat být
+  if(mag>13){peaks.push(now);shakeHold=now+700}
   peaks=peaks.filter(t=>t>now-700);
   if(peaks.length>=3&&now-lastShake>1200&&!calibrating){lastShake=now;peaks=[];nextInstr()}
 }
-function schedule(){
-  const now=ac.currentTime;
-  if(next<now)next=now+.02;
-  while(next<now+.12){
-    const row=rowOf(sy);
-    next+= on ? INSTR[inst].fn(next,row) : .1;
-  }
-}
 
-// --- rysy z obličeje ---
-function feats(L){
+// --- rysy z obličeje: duhovka v oku, směr pohledu z modelu, poloha a natočení hlavy ---
+function feats(L,bs){
   const p=i=>L[i];
   const rx=(ir,a,b)=>(p(ir).x-p(a).x)/(p(b).x-p(a).x);
   const ry=(ir,t,b)=>(p(ir).y-p(t).y)/(p(b).y-p(t).y);
   const hx=(rx(468,33,133)+rx(473,362,263))/2,hy=(ry(468,159,145)+ry(473,386,374))/2;
-  const nose=p(1),faceW=Math.hypot(p(234).x-p(454).x,p(234).y-p(454).y)||1;
-  return [1,hx,hy,nose.x,nose.y,(nose.y-(p(10).y+p(152).y)/2)/faceW];
+  const lx=(bs.eyeLookInLeft-bs.eyeLookOutLeft+bs.eyeLookOutRight-bs.eyeLookInRight)/2;
+  const ly=(bs.eyeLookUpLeft+bs.eyeLookUpRight-bs.eyeLookDownLeft-bs.eyeLookDownRight)/2;
+  const nose=p(1),fw=Math.hypot(p(234).x-p(454).x,p(234).y-p(454).y)||1;
+  const yaw=(nose.x-(p(234).x+p(454).x)/2)/fw,pitch=(nose.y-(p(10).y+p(152).y)/2)/fw;
+  return [1,hx,hy,lx,ly,nose.x,nose.y,yaw,pitch];
 }
-function rough(f){return [innerWidth*(0.5-(f[1]-0.5)*6-(f[3]-0.5)*2),innerHeight*(0.5+(f[2]-0.42)*8+(f[4]-0.5)*2)]}
-function apply(f){if(!model)return rough(f);const d=c=>c.reduce((s,v,i)=>s+v*f[i],0);return [d(model[0]),d(model[1])]}
+function rough(f){return [W*(0.5-(f[1]-0.5)*6-(f[5]-0.5)*2),H*(0.5+(f[2]-0.42)*8+(f[6]-0.5)*2)]}
+function apply(f){if(!model)return rough(f);const n=f.map((v,i)=>i?(v-model.mu[i])/model.sd[i]:1);const d=c=>c.reduce((s,v,i)=>s+v*n[i],0);return [d(model.cx),d(model.cy)]}
 function solve(A,b){
   const n=b.length;A=A.map((r,i)=>[...r,b[i]]);
   for(let c=0;c<n;c++){
@@ -182,29 +193,30 @@ function solve(A,b){
   return A.map((r,i)=>r[n]/(r[i]||1e-9));
 }
 function fit(){
-  const n=samples[0].f.length;
+  // vzorky po bodech zprůměrovat (medián), příznaky normalizovat, pak hřebenová regrese
+  const groups={};for(const s of samples)(groups[s.t]=groups[s.t]||[]).push(s);
+  const rowsF=[],tg=[];
+  for(const k in groups){const g=groups[k],n=g[0].f.length,med=[];for(let i=0;i<n;i++){const v=g.map(s=>s.f[i]).sort((a,b)=>a-b);med.push(v[v.length>>1])}rowsF.push(med);tg.push(g[0].t)}
+  const n=rowsF[0].length,mu=Array(n).fill(0),sd=Array(n).fill(1);
+  for(let i=1;i<n;i++){mu[i]=rowsF.reduce((s,r)=>s+r[i],0)/rowsF.length;sd[i]=Math.sqrt(rowsF.reduce((s,r)=>s+(r[i]-mu[i])**2,0)/rowsF.length)||1}
+  const X=rowsF.map(r=>r.map((v,i)=>i?(v-mu[i])/sd[i]:1));
   const axis=k=>{
     const A=Array.from({length:n},()=>Array(n).fill(0)),b=Array(n).fill(0);
-    for(const s of samples){for(let i=0;i<n;i++){b[i]+=s.f[i]*s.t[k];for(let j=0;j<n;j++)A[i][j]+=s.f[i]*s.f[j]}}
-    for(let i=1;i<n;i++)A[i][i]+=1e-6*samples.length;
+    X.forEach((x,j)=>{for(let i=0;i<n;i++){b[i]+=x[i]*tg[j][k];for(let q=0;q<n;q++)A[i][q]+=x[i]*x[q]}});
+    for(let i=1;i<n;i++)A[i][i]+=0.5; // hřeben proti přeučení
     return solve(A,b);
   };
-  model=[axis(0),axis(1)];
+  model={mu,sd,cx:axis(0),cy:axis(1)};
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function calibrate(){
   if(calibrating)return;
-  calibrating=true;samples=[];on=false;document.body.classList.add('cal');
-  if(hotEl){hotEl.classList.remove('hot');hotEl=null}
+  calibrating=true;samples=[];document.body.classList.add('cal');
   say('Sleduj rozsvícený bod');
-  const order=[];rows.forEach((_,r)=>{const row=[0,1,2].map(c=>r*3+c);order.push(...(r%2?row.reverse():row))}); // hadovitě
-  for(const i of order){
-    const e=els[i];e.classList.add('target');
-    curTarget=null;await wait(600);curTarget=pts[i];await wait(800);curTarget=null;
-    e.classList.remove('target');
-  }
-  document.body.classList.remove('cal');
-  if(samples.length>40){fit();say('Hotovo',1800);try{localStorage.setItem('ocni-model3',JSON.stringify({model,w:innerWidth,h:innerHeight}))}catch(e){}}
+  const order=[];for(let r=0;r<5;r++){const row=[0,1,2].map(c=>r*3+c);order.push(...(r%2?row.reverse():row))}
+  for(const i of order){curTarget=calPts[i];calStart=performance.now();await wait(1400)}
+  curTarget=null;document.body.classList.remove('cal');
+  if(new Set(samples.map(s=>s.t)).size>=10){fit();say('Hotovo',1800);try{localStorage.setItem('ocni-model4',JSON.stringify({model,w:W,h:H}))}catch(e){}}
   else say('Obličej nebyl vidět, zkus to znovu ve světle',3000);
   calibrating=false;
 }
@@ -220,30 +232,30 @@ function loop(){
   const bs={};for(const c of r.faceBlendshapes[0].categories)bs[c.categoryName]=c.score;
   const blink=Math.min(bs.eyeBlinkLeft,bs.eyeBlinkRight),now=performance.now();
 
-  // mrknutí oběma očima přepne nástroj
+  // mrknutí oběma očima změní barvy
   if(!closed&&blink>0.5){closed=true;closedAt=now}
   else if(closed&&blink<0.3){
     closed=false;const dur=now-closedAt;
-    if(!calibrating&&dur>50&&dur<600&&now-lastBlink>350){lastBlink=now;nextInstr()}
+    if(!calibrating&&dur>50&&dur<600&&now-lastBlink>350){lastBlink=now;nextTheme()}
   }
-  // při mrknutí tečku zmrazit tam, kde byla těsně předtím
+  // při mrknutí pohled zmrazit tam, kde byl těsně předtím
   if(closed||blink>0.2){
-    if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-250)||hist[hist.length-1];if(back){sx=back.x;sy=back.y;dot.style.left=sx+'px';dot.style.top=sy+'px'}}
+    if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-250)||hist[hist.length-1];if(back){gx=back.x;gy=back.y}}
     return;
   }
   if(frozen){frozen=false;holdUntil=now+250}
   if(now<holdUntil||now<shakeHold)return;
 
-  const f=feats(L);
-  if(calibrating){on=false;if(curTarget)samples.push({f,t:curTarget});return}
+  const f=feats(L,bs);
+  if(calibrating){
+    // sbírat až v druhé polovině, kdy už oči na bodu stojí
+    if(curTarget&&now-calStart>600)samples.push({f,t:curTarget});
+    return;
+  }
   let [x,y]=apply(f);
-  x=Math.max(R,Math.min(innerWidth-R,x));y=Math.max(R,Math.min(innerHeight-R,y));
-  sx+=(x-sx)*0.18;sy+=(y-sy)*0.18;
-  dot.style.left=sx+'px';dot.style.top=sy+'px';on=true;
-  hist.push({t:now,x:sx,y:sy});while(hist.length&&hist[0].t<now-1000)hist.shift();
-  // rozsvítit nejbližší bod mřížky
-  let bi=0,bd=1e9;pts.forEach(([px,py],i)=>{const d=(px-sx)**2+(py-sy)**2;if(d<bd){bd=d;bi=i}});
-  if(els[bi]!==hotEl){if(hotEl)hotEl.classList.remove('hot');hotEl=els[bi];hotEl.classList.add('hot')}
+  x=Math.max(0,Math.min(W,x));y=Math.max(0,Math.min(H,y));
+  gx+=(x-gx)*0.14;gy+=(y-gy)*0.14;on=true;
+  hist.push({t:now,x:gx,y:gy});while(hist.length&&hist[0].t<now-1000)hist.shift();
 }
 
 $('ot-go').onclick=async()=>{
@@ -258,7 +270,7 @@ $('ot-go').onclick=async()=>{
     try{fl=await FaceLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){fl=await FaceLandmarker.createFromOptions(fs,opts('CPU'))}
     if(await motion==='granted')addEventListener('devicemotion',onMotion);
     initSound();$('ot-start').remove();loop();
-    try{const s=JSON.parse(localStorage.getItem('ocni-model3')||'null');if(s&&s.w===innerWidth&&s.h===innerHeight)model=s.model}catch(e){}
+    try{const s=JSON.parse(localStorage.getItem('ocni-model4')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
     if(!model)setTimeout(calibrate,600);
   }catch(e){
     $('ot-go').textContent='Spustit kameru';
@@ -267,7 +279,7 @@ $('ot-go').onclick=async()=>{
 };
 $('ot-bCal').onclick=calibrate;
 $('ot-vol').oninput=e=>{if(vol)vol.gain.setTargetAtTime(volOf(e.target.value),ac.currentTime,.03)};
-grid();addEventListener('resize',grid);
+layout();addEventListener('resize',layout);draw();
 }
 </script>
 </body>
