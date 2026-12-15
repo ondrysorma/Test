@@ -469,9 +469,9 @@ $('ot-go').onclick=()=>{
 $('ot-bCal').onclick=()=>{calDone=true;calibrate()};
 $('ot-vol').oninput=e=>{if(vol)vol.gain.setTargetAtTime(volOf(e.target.value),ac.currentTime,.03)};
 $('ot-tempo').innerHTML='<i></i>'.repeat(TEMPOS.length);setTempo(tIdx);
+layout();addEventListener('resize',layout);draw();
 // #ukazka: bez kamery, pohled sám přechází po bodech (na vyzkoušení vzhledu)
 if(location.hash==='#ukazka'){$('ot-start').remove();on=true;let k=0;const hop=()=>{const d=dots[[0,5,10,7,3,8,1,11][k++%8]];gx=d.x;gy=d.y;voices=1+(k%4)};hop();setInterval(hop,2600)}
-layout();addEventListener('resize',layout);draw();
 }
 </script>
 </body>
