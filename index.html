@@ -212,7 +212,7 @@ const SC=4,lay=document.createElement('canvas'),lctx=lay.getContext('2d'),low=do
 let img=null,grain=null,grainPat=null;
 function makeGrain(){
   const g=document.createElement('canvas');g.width=g.height=160;const c=g.getContext('2d'),d=c.createImageData(160,160);
-  for(let i=0;i<d.data.length;i+=4){const v=Math.random()<.5?0:255;d.data[i]=d.data[i+1]=d.data[i+2]=v;d.data[i+3]=Math.random()*26}
+  for(let i=0;i<d.data.length;i+=4){const v=Math.random()<.5?0:255;d.data[i]=d.data[i+1]=d.data[i+2]=v;d.data[i+3]=Math.random()*40}
   c.putImageData(d,0,0);grainPat=lctx.createPattern(g,'repeat');
   // jemný šum pro reliéf (low-res)
   grain=new Float32Array(Math.ceil(innerWidth/SC+2)*Math.ceil(innerHeight/SC+2));for(let i=0;i<grain.length;i++)grain[i]=Math.random()-.5;
@@ -229,7 +229,7 @@ function renderLiquid(balls,alpha){
   // 1) pole kapek
   for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){let f=0;for(const b of bl){const dx=x-b.x,dy=y-b.y;f+=b.r2/(dx*dx+dy*dy+.5)}field[y*lw+x]=f}
   // 2) výška = nafouklý polštář, normály z rozdílů výšky, světlo zleva shora
-  const hgt=f=>f<1?0:Math.sqrt(Math.min(1,(f-1)/1.6));
+  const hgt=f=>f<.85?0:1-Math.exp(-(f-.85)*1.1); // bez plochého vršku
   const LX=-.5,LY=-.62,LZ=.6;
   d.fill(0);
   for(let y=1;y<lh-1;y++)for(let x=1;x<lw-1;x++){
@@ -271,7 +271,7 @@ function draw(){
   }else blob.last=-1;
   blob.x+=blob.vx;blob.y+=blob.vy;blob.pulse*=0.94;
   const speed=Math.hypot(blob.vx,blob.vy);
-  if(speed>.8&&now-lastDrop>80){drops.push({x:blob.x,y:blob.y,r:R*.5,t:now,life:900,pull:.012});lastDrop=now}
+  if(speed>.6&&now-lastDrop>40){drops.push({x:blob.x,y:blob.y,r:R*.4,t:now,life:1000,pull:.012});lastDrop=now}
   drops=drops.filter(p=>now-p.t<p.life);
   const balls=[];
   for(const p of drops){const k=1-(now-p.t)/p.life;p.x+=(blob.x-p.x)*p.pull;p.y+=(blob.y-p.y)*p.pull;balls.push({x:p.x,y:p.y,r:p.r*Math.pow(k,.8)})}
