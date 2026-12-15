@@ -205,8 +205,23 @@ function pick(now){
   else if(active>=0&&now-lastNote>every){play(dots[active]);lastNote=now}
 }
 // ====== tekoucí kapka: metaballs s plastickou zrnitou texturou ======
-const blob={x:innerWidth/2,y:innerHeight/2,vx:0,vy:0,a:0,pulse:0,last:-1};
-let drops=[],lastDrop=0;
+const blob={x:innerWidth/2,y:innerHeight/2,vx:0,vy:0,tx:innerWidth/2,ty:innerHeight/2,tvx:0,tvy:0,a:0,pulse:0};
+// barevná kulička se stejným osvětlením a zrnem jako velká koule
+const sprites={};
+function ballSprite(hex){
+  if(sprites[hex])return sprites[hex];
+  const dpr=devicePixelRatio||1,n=Math.round(66*dpr),c=document.createElement('canvas');c.width=c.height=n;
+  const g=c.getContext('2d'),im=g.createImageData(n,n),cr=parseInt(hex.slice(1,3),16),cg=parseInt(hex.slice(3,5),16),cb=parseInt(hex.slice(5,7),16);
+  const LX=-.5,LY=-.62,LZ=.6;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const u=(x+.5)/n*2-1,v=(y+.5)/n*2-1,q=u*u+v*v;if(q>1)continue;
+    const nz=Math.sqrt(1-q),gr=(Math.random()-.5)*.08,dif=Math.max(0,(u+gr)*LX+(v+gr)*LY+nz*LZ);
+    const sp=Math.pow(Math.max(0,u*LX*.6+v*LY*.6+nz*.75),40)*90,k=.55+dif*.6,i=(y*n+x)*4,noise=(Math.random()-.5)*18;
+    im.data[i]=Math.min(255,cr*k+sp+noise);im.data[i+1]=Math.min(255,cg*k+sp+noise);im.data[i+2]=Math.min(255,cb*k+sp+noise);
+    im.data[i+3]=255*Math.min(1,(1-Math.sqrt(q))*n/3);
+  }
+  g.putImageData(im,0,0);return sprites[hex]=c;
+}
 const BALL=['#ff2d2d','#22e06b','#2f86ff','#ffd60a','#c94bff']; // barvy přidaných tónů
 const SC=4,lay=document.createElement('canvas'),lctx=lay.getContext('2d'),low=document.createElement('canvas'),lowc=low.getContext('2d');
 let img=null,grain=null,grainPat=null;
@@ -262,29 +277,26 @@ function draw(){
     d.g+=(near-d.g)*0.08;
     ctx.fillStyle=col(d.g*0.5);ctx.beginPath();ctx.arc(d.x,d.y,5+d.g*5,0,7);ctx.fill();
   });
-  // pomalá, měkká pružina; při přesunu zůstane na starém bodě kapka, která se pomalu vytáhne a odtrhne
+  // rtuť: hlava teče k bodu, ocas ji líně dohání; tvar se protáhne, ale nikdy se neroztrhne a nenechá stopy
   const tgt=active>=0?dots[active]:null,R=Math.min(W,H)*0.085;
   blob.a+=((tgt?1:0)-blob.a)*0.04;
-  if(tgt){
-    if(blob.last!==active){if(blob.last>=0&&blob.a>.3){const o=dots[blob.last];drops.push({x:o.x,y:o.y,r:R*.7,t:now,life:900,pull:.012})}blob.last=active}
-    blob.vx=(blob.vx+(tgt.x-blob.x)*0.006)*0.93;blob.vy=(blob.vy+(tgt.y-blob.y)*0.006)*0.93;
-  }else blob.last=-1;
+  if(tgt){blob.vx=(blob.vx+(tgt.x-blob.x)*0.012)*0.9;blob.vy=(blob.vy+(tgt.y-blob.y)*0.012)*0.9}
   blob.x+=blob.vx;blob.y+=blob.vy;blob.pulse*=0.94;
-  const speed=Math.hypot(blob.vx,blob.vy);
-  if(speed>1.2&&now-lastDrop>170){drops.push({x:blob.x,y:blob.y,r:R*.35,t:now,life:450,pull:.03});lastDrop=now}
-  drops=drops.filter(p=>now-p.t<p.life);
-  const balls=[];
-  for(const p of drops){const k=1-(now-p.t)/p.life;p.x+=(blob.x-p.x)*p.pull;p.y+=(blob.y-p.y)*p.pull;balls.push({x:p.x,y:p.y,r:p.r*Math.pow(k,.8)})}
-  const br=R*(1+blob.pulse*.08)*Math.max(.01,blob.a);
-  balls.push({x:blob.x,y:blob.y,r:br});
-  if(blob.a>.02||drops.length)renderLiquid(balls,dim);
-  // barevné kuličky = tóny přidané prsty
-  const extra=voices-1;
+  blob.tvx=(blob.tvx+(blob.x-blob.tx)*0.03)*0.82;blob.tvy=(blob.tvy+(blob.y-blob.ty)*0.03)*0.82;
+  blob.tx+=blob.tvx;blob.ty+=blob.tvy;
+  {const dx=blob.tx-blob.x,dy=blob.ty-blob.y,dd=Math.hypot(dx,dy),mx=R*1.6;if(dd>mx){blob.tx=blob.x+dx/dd*mx;blob.ty=blob.y+dy/dd*mx}}
+  const sz=R*(1+blob.pulse*.08)*Math.max(.01,blob.a);
+  const balls=[ // součet ploch = jedna koule o poloměru sz
+    {x:blob.x,y:blob.y,r:sz*Math.sqrt(.55)},
+    {x:(blob.x+blob.tx)/2,y:(blob.y+blob.ty)/2,r:sz*Math.sqrt(.17)},
+    {x:blob.tx,y:blob.ty,r:sz*Math.sqrt(.28)}];
+  if(blob.a>.02)renderLiquid(balls,dim);
+  // barevné kuličky = tóny přidané prsty: stejná textura jako velká koule, bez stínu
+  const extra=voices-1,cx=blob.x*.7+blob.tx*.3,cy=blob.y*.7+blob.ty*.3;
   for(let v=0;v<extra;v++){
-    const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/4000,rr=br+44;
-    const x=blob.x+Math.cos(a)*rr,y=blob.y+Math.sin(a)*rr,r=33;
-    const gr=ctx.createRadialGradient(x-r*.35,y-r*.4,r*.05,x,y,r);gr.addColorStop(0,'rgba(255,255,255,.95)');gr.addColorStop(.3,BALL[v]);gr.addColorStop(1,BALL[v]);
-    ctx.globalAlpha=blob.a*dim;ctx.fillStyle=gr;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();ctx.globalAlpha=1;
+    const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/4000,rr=sz+44;
+    const x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr,spr=ballSprite(BALL[v]);
+    ctx.globalAlpha=blob.a*dim;ctx.drawImage(spr,x-33,y-33,66,66);ctx.globalAlpha=1;
   }
   if(calibrating&&curTarget){
     const p=Math.min(1,(now-calStart)/1300);
