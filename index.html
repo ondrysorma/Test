@@ -40,7 +40,7 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 </div>
 <div id="ot-start">
   <h1>Oční tečka</h1>
-  <p>Bílá tečka jde tam, kam se díváš. Každá řada šedých bodů má svůj tón: nahoře vysoko, dole nízko. Mrknutím oběma očima přepneš nástroj: marimba, psytrance, havrani.</p>
+  <p>Bílá tečka jde tam, kam se díváš. Každá řada šedých bodů má svůj tón: nahoře vysoko, dole nízko. Mrknutím oběma očima nebo zatřesením telefonu přepneš nástroj: marimba, psytrance, havrani.</p>
   <p>Dívej se na šedé body, ne na tečku. Drž telefon v klidu asi 30–40 cm od obličeje, ve světle. Na začátku se postupně rozsvítí všechny body: sleduj vždy ten rozsvícený.</p>
   <button id="ot-go">Spustit kameru</button>
 </div>
@@ -138,6 +138,20 @@ function crows(t,row){
 }
 const INSTR=[{name:'marimba',fn:marimba},{name:'psytrance',fn:psy},{name:'havrani',fn:crows}];
 let inst=0;
+function nextInstr(){inst=(inst+1)%INSTR.length;psyStep=0;crowLeft=0;say(INSTR[inst].name,1500)}
+
+// --- zatřesení telefonem přepne nástroj ---
+let peaks=[],lastShake=0,shakeHold=0;
+function onMotion(e){
+  const a=e.acceleration&&e.acceleration.x!=null?e.acceleration:null;
+  let mag;
+  if(a)mag=Math.hypot(a.x,a.y,a.z);
+  else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;mag=Math.abs(Math.hypot(g.x,g.y,g.z)-9.81)}
+  const now=performance.now();
+  if(mag>13){peaks.push(now);shakeHold=now+700} // telefon se hýbe: tečku na chvíli nechat být
+  peaks=peaks.filter(t=>t>now-700);
+  if(peaks.length>=3&&now-lastShake>1200&&!calibrating){lastShake=now;peaks=[];nextInstr()}
+}
 function schedule(){
   const now=ac.currentTime;
   if(next<now)next=now+.02;
@@ -210,7 +224,7 @@ function loop(){
   if(!closed&&blink>0.5){closed=true;closedAt=now}
   else if(closed&&blink<0.3){
     closed=false;const dur=now-closedAt;
-    if(!calibrating&&dur>50&&dur<600&&now-lastBlink>350){lastBlink=now;inst=(inst+1)%INSTR.length;psyStep=0;crowLeft=0;say(INSTR[inst].name,1500)}
+    if(!calibrating&&dur>50&&dur<600&&now-lastBlink>350){lastBlink=now;nextInstr()}
   }
   // při mrknutí tečku zmrazit tam, kde byla těsně předtím
   if(closed||blink>0.2){
@@ -218,7 +232,7 @@ function loop(){
     return;
   }
   if(frozen){frozen=false;holdUntil=now+250}
-  if(now<holdUntil)return;
+  if(now<holdUntil||now<shakeHold)return;
 
   const f=feats(L);
   if(calibrating){on=false;if(curTarget)samples.push({f,t:curTarget});return}
@@ -233,6 +247,7 @@ function loop(){
 }
 
 $('ot-go').onclick=async()=>{
+  const motion=(window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function')?DeviceMotionEvent.requestPermission().catch(()=>'denied'):Promise.resolve('granted');
   try{
     ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
     $('ot-go').textContent='Načítám…';
@@ -241,6 +256,7 @@ $('ot-go').onclick=async()=>{
     const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
     const opts=d=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
     try{fl=await FaceLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){fl=await FaceLandmarker.createFromOptions(fs,opts('CPU'))}
+    if(await motion==='granted')addEventListener('devicemotion',onMotion);
     initSound();$('ot-start').remove();loop();
     try{const s=JSON.parse(localStorage.getItem('ocni-model3')||'null');if(s&&s.w===innerWidth&&s.h===innerHeight)model=s.model}catch(e){}
     if(!model)setTimeout(calibrate,600);
