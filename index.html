@@ -49,7 +49,7 @@ let model=null,calibrating=false,samples=[],curTarget=null,calStart=0,calDone=fa
 let gx=innerWidth/2,gy=innerHeight/2,on=false,silent=false;
 let closed=false,closedAt=0,lastBlink=0,hist=[],frozen=false,holdUntil=0;
 let W=0,H=0,dots=[],msgTimer=null;
-const COLS=4,ROWS=3;
+const COLS=4,ROWS=2; // 8 bodů = stupnice C D E F / G A H C
 const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTimeout(()=>{if(msg.textContent===t)msg.textContent=''},ms)};
 
 // ====== zvuk: společné ======
@@ -163,22 +163,23 @@ function setInstr(i){inst=(i+INSTR.length)%INSTR.length;document.body.style.back
 
 // jedna nota (případně akord podle prstů) na bodu d
 let voices=1;
-const CHORD=[0,2,4,5,7,9]; // stupně pentatoniky nad základem (až 6 tónů)
+const MAJ=[0,2,4,5,7,9,11],NOTE=['C','D','E','F','G','A','H','C'];
+const degSemis=k=>12*Math.floor(k/7)+MAJ[((k%7)+7)%7]; // stupeň durové stupnice → půltóny
 function play(d){
   blob.pulse=1;if(!ac)return;
   const it=INSTR[inst],t=ac.currentTime+.01;
   const out=ac.createGain();out.gain.value=1/Math.sqrt(voices);out.connect(master);
   // ozvěna podle řady: nahoře hodně, uprostřed trochu, dole nic
-  const wet=[.65,.3,0][d.r];
+  const wet=[.4,0][d.r]; // horní řada s ozvěnou, dolní suše
   if(wet>0){
     const dl=ac.createDelay(1),fb=ac.createGain(),wg=ac.createGain(),lp=ac.createBiquadFilter();
     dl.delayTime.value=BEAT*.8;fb.gain.value=.25+wet*.5;wg.gain.value=wet;lp.type='lowpass';lp.frequency.value=3200;
     out.connect(dl);dl.connect(lp).connect(fb).connect(dl);dl.connect(wg).connect(master);
     setTimeout(()=>{try{dl.disconnect();fb.disconnect()}catch(e){}},9000);
   }
-  const k=3*d.c-5; // sloupce zleva doprava: -5,-2,1,4 stupně
+  const deg=d.deg; // dolní řada C D E F, horní G A H C
   for(let v=0;v<voices;v++){
-    const f=it.base*Math.pow(2,semisOf(k+CHORD[v])/12);
+    const f=it.base*Math.pow(2,degSemis(deg+2*v)/12); // další prsty přidávají tóny po terciích ze stupnice
     it.play(t+v*.012,f,out,d,v);
   }
   blob.pulse=1;
@@ -188,8 +189,8 @@ function play(d){
 function layout(){
   W=innerWidth;H=innerHeight;const dpr=devicePixelRatio||1;
   cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-  const mx=Math.round(W*0.1),my=Math.round(H*0.16);
-  dots=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)dots.push({i:r*COLS+c,c,r,x:mx+c*(W-2*mx)/(COLS-1),y:my+r*(H-2*my)/(ROWS-1),e:0,g:0,pulse:0});
+  const mx=Math.round(W*0.12),my=Math.round(H*0.24);
+  dots=[];for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)dots.push({i:r*COLS+c,c,r,deg:(ROWS-1-r)*COLS+c,x:mx+c*(W-2*mx)/(COLS-1),y:my+r*(H-2*my)/(ROWS-1),e:0,g:0,pulse:0});
   active=-1;sizeLayers();
 }
 let cand=-1,candSince=0,active=-1,lastNote=0;
@@ -273,6 +274,7 @@ function draw(){
     const near=on&&!calibrating&&!silent?Math.exp(-((d.x-gx)**2+(d.y-gy)**2)/(2*sig*sig)):0;
     d.g+=(near-d.g)*0.08;
     ctx.fillStyle=col(d.g*0.5);ctx.beginPath();ctx.arc(d.x,d.y,5+d.g*5,0,7);ctx.fill();
+    ctx.font='500 13px system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle=col(.2+d.g*.4,.8);ctx.fillText(NOTE[d.deg],d.x,d.y+26);
   });
   // rtuť: hlava teče k bodu, ocas ji líně dohání; tvar se protáhne, ale nikdy se neroztrhne a nenechá stopy
   const tgt=active>=0?dots[active]:null,R=Math.min(W,H)*0.085;
@@ -469,7 +471,7 @@ $('ot-vol').oninput=e=>{if(vol)vol.gain.setTargetAtTime(volOf(e.target.value),ac
 setBpm(bpm);
 layout();addEventListener('resize',layout);draw();
 // #ukazka: bez kamery, pohled sám přechází po bodech (na vyzkoušení vzhledu)
-if(location.hash==='#ukazka'){$('ot-start').remove();on=true;let k=0;const hop=()=>{const d=dots[[0,5,10,7,3,8,1,11][k++%8]];gx=d.x;gy=d.y;voices=1+(k%4)};hop();setInterval(hop,2600)}
+if(location.hash==='#ukazka'){$('ot-start').remove();on=true;let k=0;const hop=()=>{const d=dots[[0,5,2,7,3,6,1,4][k++%8]];gx=d.x;gy=d.y;voices=1+(k%4)};hop();setInterval(hop,2600)}
 }
 </script>
 </body>
