@@ -12,7 +12,8 @@ body{transition:background .6s}
 #ot-cv{position:fixed;inset:0;width:100%;height:100%}
 #ot-vol{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:170px;height:44px;touch-action:auto;accent-color:var(--g);transition:opacity .3s}
 #ot-bCal{position:fixed;left:max(10px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));width:48px;height:48px;padding:0;border:0;background:none;color:var(--g);display:grid;place-items:center;transition:opacity .3s}
-body.cal #ot-vol,body.cal #ot-bCal{opacity:0;pointer-events:none}
+#ot-num{position:fixed;left:0;right:0;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 46px);text-align:center;font:600 44px/1 system-ui,sans-serif;color:var(--g);pointer-events:none;transition:opacity .3s}
+body.cal #ot-vol,body.cal #ot-bCal,body.cal #ot-num{opacity:0;pointer-events:none}
 #ot-msg{position:fixed;left:0;right:0;top:max(16px,env(safe-area-inset-top));text-align:center;padding:0 16px;color:var(--g);font-size:14px;pointer-events:none}
 video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 #ot-start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#111;z-index:5}
@@ -27,11 +28,12 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 <div id="ot-msg"></div>
 <video id="ot-cam" playsinline muted autoplay></video>
 <button id="ot-bCal" aria-label="Kalibrovat"><svg width="28" height="28" viewBox="0 0 28 28" fill="currentColor"><path d="M11 5.5 22 3v15.2a3.6 3.6 0 1 1-2-3.2V8.3l-7 1.6v10.6a3.6 3.6 0 1 1-2-3.2V5.5z"/></svg></button>
+<div id="ot-num">1</div>
 <input id="ot-vol" type="range" min="0" max="100" value="90" aria-label="Hlasitost">
 <div id="ot-start">
   <h1>Oční tečka</h1>
-  <p>Natoč hlavu k bodu a začne hrát. Vlevo hluboko, vpravo vysoko, nahoře s ozvěnou, dole suše.</p>
-  <p>Rychlé mrknutí přepne zvuk (je jich jedenáct). Zavřené oči = ticho. Počet zdvižených prstů (1–5) určí, kolik tónů zní najednou.</p>
+  <p>Natoč hlavu a podívej se na bod a začne hrát. Vlevo hluboko, vpravo vysoko, nahoře s ozvěnou, dole suše.</p>
+  <p>Mrknutí pravým okem = další zvuk, levým = předchozí (je jich jedenáct). Zavřené oči = ticho. Pěst hraje jeden tón, každý zdvižený prst přidá další. Vycenění zubů spustí beat.</p>
   <button id="ot-go">Začít</button>
   <small>Část zvuků: FluidR3 GM soundfont (Frank Wen), přes midi-js-soundfonts</small>
 </div>
@@ -43,9 +45,9 @@ const cv=$('ot-cv'),ctx=cv.getContext('2d'),msg=$('ot-msg'),video=$('ot-cam');
 let fl=null,hl=null,ac=null,master=null,vol=null,noiseBuf=null,lastT=-1,frameN=0;
 let model=null,calibrating=false,samples=[],curTarget=null,calStart=0,calDone=false;
 let gx=innerWidth/2,gy=innerHeight/2,on=false,silent=false;
-let closed=false,closedAt=0,lastBlink=0,hist=[],frozen=false,holdUntil=0;
+let closed=false,closedAt=0,lastBlink=0,wink=null,winkAt=0,winkOk=false,hist=[],frozen=false,holdUntil=0;
 let W=0,H=0,dots=[],msgTimer=null;
-const COLS=6,ROWS=3;
+const COLS=4,ROWS=3;
 const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTimeout(()=>{if(msg.textContent===t)msg.textContent=''},ms)};
 
 // ====== zvuk: společné ======
@@ -130,12 +132,35 @@ const INSTR=[
    for(const [m,a] of parts){const g=env(t,.28*a,.03,6);g.connect(o);osc(t,'sine',f*m,g,6.1)}
    }},
 ];
+// ====== beat na vycenění zubů: lo-fi psytrance ======
+let beatOn=false,beatNext=0,beatStep=0;
+const SIX=60/145/4;
+const crush=()=>{const s=ac.createWaveShaper();const c=new Float32Array(256);for(let i=0;i<256;i++){const x=i/127.5-1;c[i]=Math.round(x*6)/6}s.curve=c;return s};
+function beatTick(){
+  if(!ac)return;
+  const now=ac.currentTime;
+  if(!beatOn){beatNext=0;return}
+  if(beatNext<now)beatNext=now+.03;
+  while(beatNext<now+.12){
+    const t=beatNext,s=beatStep++%4;
+    const bus=ac.createGain();bus.gain.value=.8;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=2600;bus.connect(lp).connect(master);
+    if(s===0){const g=env(t,1.2,.001,.26);const o=osc(t,'sine',200,g,.3);o.frequency.exponentialRampToValueAtTime(46,t+.1);g.connect(bus)}
+    else{
+      const root=55*Math.pow(2,(blob.x<W/2?0:3)/12),g=env(t,.6,.002,SIX*.9),f=ac.createBiquadFilter();f.type='lowpass';f.Q.value=10;
+      f.frequency.setValueAtTime(3000,t);f.frequency.exponentialRampToValueAtTime(200,t+SIX*.8);
+      for(const det of [-10,10])osc(t,'sawtooth',root*2,f,SIX).detune.value=det;
+      f.connect(crush()).connect(g).connect(bus);
+      if(s===2){const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=7000;const gh=env(t,.35,.001,.06);noise(t,.07,hp);hp.connect(gh).connect(bus)}
+    }
+    beatNext+=SIX;
+  }
+}
 let inst=0;
-function nextInstr(){inst=(inst+1)%INSTR.length;document.body.style.background=INSTR[inst].bg}
+function setInstr(i){inst=(i+INSTR.length)%INSTR.length;document.body.style.background=INSTR[inst].bg;$('ot-num').textContent=inst+1}
 
 // jedna nota (případně akord podle prstů) na bodu d
 let voices=1;
-const CHORD=[0,2,4,5,7]; // stupně pentatoniky nad základem
+const CHORD=[0,2,4,5,7,9]; // stupně pentatoniky nad základem (až 6 tónů)
 function play(d){
   const it=INSTR[inst],t=ac.currentTime+.01;
   const out=ac.createGain();out.gain.value=1/Math.sqrt(voices);out.connect(master);
@@ -147,12 +172,12 @@ function play(d){
     out.connect(dl);dl.connect(lp).connect(fb).connect(dl);dl.connect(wg).connect(master);
     setTimeout(()=>{try{dl.disconnect();fb.disconnect()}catch(e){}},9000);
   }
-  const k=2*d.c-5; // sloupce zleva doprava: -5,-3,-1,1,3,5 stupňů
+  const k=3*d.c-5; // sloupce zleva doprava: -5,-2,1,4 stupně
   for(let v=0;v<voices;v++){
     const f=it.base*Math.pow(2,semisOf(k+CHORD[v])/12);
     it.play(t+v*.012,f,out,d,v);
   }
-  d.pulse=1;
+  blob.pulse=1;
 }
 
 // ====== mřížka 6 × 3 ======
@@ -172,23 +197,40 @@ function pick(now){
   if(now-candSince>200&&active!==cand){active=cand;play(dots[active]);lastNote=now}
   else if(active>=0&&now-lastNote>every){play(dots[active]);lastNote=now}
 }
+// tekoucí kapka: přelévá se z bodu na bod
+const blob={x:innerWidth/2,y:innerHeight/2,vx:0,vy:0,a:0,pulse:0,trail:[]};
+const BALL=['#ff3b30','#34c759','#007aff','#ffcc00','#af52de']; // barvy přidaných tónů
 function draw(){
   requestAnimationFrame(draw);
   const now=performance.now();pick(now);
   ctx.clearRect(0,0,W,H);
-  const [ir,ig,ib]=INSTR[inst].ink,sig=Math.min(W,H)*0.18,dim=silent?.35:1;
+  const [ir,ig,ib]=INSTR[inst].ink,sig=Math.min(W,H)*0.2,dim=silent?.35:1;
   const col=(k,a=1)=>`rgba(${128+(ir-128)*k},${128+(ig-128)*k},${128+(ib-128)*k},${a*dim})`;
-  dots.forEach((d,i)=>{
+  dots.forEach(d=>{
     const near=on&&!calibrating&&!silent?Math.exp(-((d.x-gx)**2+(d.y-gy)**2)/(2*sig*sig)):0;
     d.g+=(near-d.g)*0.12;
-    const t=i===active?1:0;d.e+=(t-d.e)*(t>d.e?0.14:0.08);d.pulse*=0.88;
-    const k=Math.min(1,Math.max(d.e,d.g*0.4));
-    const R=4+d.g*6+d.e*40+d.pulse*14*d.e;
-    ctx.fillStyle=col(k);ctx.beginPath();ctx.arc(d.x,d.y,R,0,7);ctx.fill();
-    if(i===active&&voices>1){ // malé tečky kolem = počet tónů v akordu
-      for(let v=0;v<voices;v++){const a=-Math.PI/2+v*2*Math.PI/voices,rr=R+12;ctx.beginPath();ctx.arc(d.x+Math.cos(a)*rr,d.y+Math.sin(a)*rr,3,0,7);ctx.fill()}
-    }
+    ctx.fillStyle=col(d.g*0.5);ctx.beginPath();ctx.arc(d.x,d.y,5+d.g*6,0,7);ctx.fill();
   });
+  // kapka: pružina k aktivnímu bodu, při pohybu se protáhne a nechá za sebou stékající stopu
+  const tgt=active>=0?dots[active]:null;
+  blob.a+=((tgt?1:0)-blob.a)*0.1;
+  if(tgt){blob.vx=(blob.vx+(tgt.x-blob.x)*0.07)*0.78;blob.vy=(blob.vy+(tgt.y-blob.y)*0.07)*0.78}
+  blob.x+=blob.vx;blob.y+=blob.vy;blob.pulse*=0.88;
+  blob.trail.push({x:blob.x,y:blob.y});if(blob.trail.length>10)blob.trail.shift();
+  if(blob.a>0.02){
+    const R=(44+blob.pulse*12)*blob.a,sp=Math.hypot(blob.vx,blob.vy),ang=Math.atan2(blob.vy,blob.vx),st=Math.min(sp/25,.9);
+    ctx.fillStyle=col(1);
+    blob.trail.forEach((p,i)=>{const k=i/blob.trail.length;if(sp>1){ctx.beginPath();ctx.arc(p.x,p.y,R*k*.8,0,7);ctx.fill()}});
+    ctx.save();ctx.translate(blob.x,blob.y);ctx.rotate(ang);ctx.scale(1+st,1-st*.45);
+    ctx.beginPath();ctx.arc(0,0,R,0,7);ctx.fill();ctx.restore();
+    // barevné kuličky = tóny přidané prsty
+    const extra=voices-1;
+    for(let v=0;v<extra;v++){
+      const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/2400,rr=R+16;
+      ctx.fillStyle=BALL[v];ctx.globalAlpha=blob.a*dim;
+      ctx.beginPath();ctx.arc(blob.x+Math.cos(a)*rr,blob.y+Math.sin(a)*rr,9+blob.pulse*3,0,7);ctx.fill();ctx.globalAlpha=1;
+    }
+  }
   if(calibrating&&curTarget){
     const p=Math.min(1,(now-calStart)/1300);
     ctx.fillStyle=col(1);ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],6,0,7);ctx.fill();
@@ -203,7 +245,12 @@ function feats(r){
   const M=r.facialTransformationMatrixes&&r.facialTransformationMatrixes[0];
   if(M&&M.data){const d=M.data;yaw=Math.atan2(d[8],d[10]);pitch=Math.atan2(d[9],d[10])}
   else{const fw=Math.hypot(p(234).x-p(454).x,p(234).y-p(454).y)||1;yaw=(p(1).x-(p(234).x+p(454).x)/2)/fw;pitch=(p(1).y-(p(10).y+p(152).y)/2)/fw}
-  return [1,yaw,pitch,p(1).x,p(1).y];
+  const rx=(ir,a,b)=>(p(ir).x-p(a).x)/(p(b).x-p(a).x),ry=(ir,t,b)=>(p(ir).y-p(t).y)/(p(b).y-p(t).y);
+  const hx=(rx(468,33,133)+rx(473,362,263))/2,hy=(ry(468,159,145)+ry(473,386,374))/2;
+  const bs=r.faceBlendshapes[0].categories,B=n=>bs.find(c=>c.categoryName===n).score;
+  const lx=(B('eyeLookInLeft')-B('eyeLookOutLeft')+B('eyeLookOutRight')-B('eyeLookInRight'))/2;
+  const ly=(B('eyeLookUpLeft')+B('eyeLookUpRight')-B('eyeLookDownLeft')-B('eyeLookDownRight'))/2;
+  return [1,yaw,pitch,p(1).x,p(1).y,hx,hy,lx,ly]; // hlava + oči
 }
 function rough(f){return [W*(0.5-f[1]*2.2),H*(0.5-f[2]*2.6)]}
 function apply(f){if(!model)return rough(f);const n=f.map((v,i)=>i?(v-model.mu[i])/model.sd[i]:1);const d=c=>c.reduce((s,v,i)=>s+v*n[i],0);return [d(model.cx),d(model.cy)]}
@@ -220,15 +267,15 @@ function fit(){
   const groups=new Map();for(const s of samples){if(!groups.has(s.t))groups.set(s.t,[]);groups.get(s.t).push(s)}
   const rowsF=[],tg=[];
   for(const [t,g] of groups){const n=g[0].f.length,med=[];for(let i=0;i<n;i++){const v=g.map(s=>s.f[i]).sort((a,b)=>a-b);med.push(v[v.length>>1])}rowsF.push(med);tg.push(t)}
-  const n=rowsF[0].length,mu=Array(n).fill(0),sd=[1,.15,.12,.05,.05];
+  const n=rowsF[0].length,mu=Array(n).fill(0),sd=[1,.15,.12,.05,.05,.08,.08,.4,.4];
   for(let i=1;i<n;i++)mu[i]=rowsF.reduce((s,r)=>s+r[i],0)/rowsF.length;
   const X=rowsF.map(r=>r.map((v,i)=>i?(v-mu[i])/sd[i]:1));
-  const USE=[[0,1,3],[0,2,4]];
+  const USE=[[0,1,3,5,7],[0,2,4,6,8]]; // x: natočení hlavy + oči do stran, y: kývnutí + oči nahoru/dolů
   const axis=k=>{
     const idx=USE[k],m=idx.length;
     const A=Array.from({length:m},()=>Array(m).fill(0)),b=Array(m).fill(0);
     X.forEach((x,j)=>{for(let i=0;i<m;i++){b[i]+=x[idx[i]]*tg[j][k];for(let q=0;q<m;q++)A[i][q]+=x[idx[i]]*x[idx[q]]}});
-    for(let i=1;i<m;i++)A[i][i]+=0.3;
+    for(let i=1;i<m;i++)A[i][i]+=0.5;
     const c=solve(A,b),full=Array(n).fill(0);idx.forEach((ix,i)=>full[ix]=c[i]);return full;
   };
   model={mu,sd,cx:axis(0),cy:axis(1)};
@@ -242,7 +289,7 @@ async function calibrate(){
   const pts=[[W/2,H/2],c(0),c(COLS-1),c(dots.length-1),c(dots.length-COLS)];
   for(const pt of pts){curTarget=pt;calStart=performance.now();await wait(1300)}
   curTarget=null;document.body.classList.remove('cal');
-  if(new Set(samples.map(s=>s.t)).size>=4){fit();say('Hotovo',1500);try{localStorage.setItem('ocni-hlava2',JSON.stringify({model,w:W,h:H}))}catch(e){}}
+  if(new Set(samples.map(s=>s.t)).size>=4){fit();say('Hotovo',1500);try{localStorage.setItem('ocni-hlavaoci1',JSON.stringify({model,w:W,h:H}))}catch(e){}}
   else say('Obličej nebyl vidět, klepni na notičku a zkus znovu',3500);
   calibrating=false;
 }
@@ -262,7 +309,7 @@ function updateHands(ts){
   fingerHist.push(n);if(fingerHist.length>8)fingerHist.shift();
   const freq={};fingerHist.forEach(v=>freq[v]=(freq[v]||0)+1);
   const best=+Object.keys(freq).sort((a,b)=>freq[b]-freq[a])[0];
-  voices=Math.max(1,Math.min(5,best||1));
+  voices=1+Math.max(0,Math.min(5,best||0)); // pěst/žádná ruka = 1 tón, každý prst +1
 }
 
 function loop(){
@@ -278,14 +325,23 @@ function loop(){
   const bs={};for(const c of r.faceBlendshapes[0].categories)bs[c.categoryName]=c.score;
   const blink=Math.min(bs.eyeBlinkLeft,bs.eyeBlinkRight),now=ts;
 
-  // rychlé mrknutí = další zvuk; zavřené oči déle = ticho
-  if(!closed&&blink>0.5){closed=true;closedAt=now}
-  else if(closed&&blink<0.3){
-    closed=false;const dur=now-closedAt;silent=false;
-    if(!calibrating&&dur>50&&dur<450&&now-lastBlink>350){lastBlink=now;nextInstr()}
+  const eL=bs.eyeBlinkLeft,eR=bs.eyeBlinkRight;
+  // vycenění zubů: horní ret nahoru a dolní dolů, pusa skoro zavřená
+  const teeth=Math.min((bs.mouthUpperUpLeft+bs.mouthUpperUpRight)/2,(bs.mouthLowerDownLeft+bs.mouthLowerDownRight)/2);
+  if(!beatOn&&teeth>.35&&bs.jawOpen<.35)beatOn=true;else if(beatOn&&teeth<.2)beatOn=false;
+  // mrknutí jedním okem: pravé = další zvuk, levé = předchozí
+  if(!wink&&eR>.5&&eL<.25){wink='R';winkAt=now;winkOk=true}
+  else if(!wink&&eL>.5&&eR<.25){wink='L';winkAt=now;winkOk=true}
+  if(wink){
+    const shut=wink==='R'?eR:eL,other=wink==='R'?eL:eR;
+    if(other>.45)winkOk=false; // zavřely se obě oči: to není mrknutí jedním
+    if(shut<.3){const dur=now-winkAt;if(winkOk&&!calibrating&&dur>60&&dur<700)setInstr(inst+(wink==='R'?1:-1));wink=null}
   }
+  // obě oči zavřené déle než půl vteřiny = ticho
+  const both=Math.min(eL,eR);
+  if(!closed&&both>.5){closed=true;closedAt=now}else if(closed&&both<.3){closed=false;silent=false}
   if(closed&&now-closedAt>500)silent=true;
-  if(closed||blink>0.25){
+  if(Math.max(eL,eR)>.35){
     if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-200)||hist[hist.length-1];if(back){gx=back.x;gy=back.y}}
     return;
   }
@@ -326,11 +382,11 @@ async function startCam(){
 
 $('ot-go').onclick=()=>{
   ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
-  initSound();
+  initSound();setInterval(beatTick,25);
   {const t=ac.currentTime,g=env(t,.3,.01,.5);g.connect(master);osc(t,'sine',880,g,.55)} // pípnutí: zvuk jde
   $('ot-start').remove();
   for(const id of ['acoustic_grand_piano','marimba','tinkle_bell','distortion_guitar','string_ensemble_1'])loadSample(id);
-  try{const s=JSON.parse(localStorage.getItem('ocni-hlava2')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
+  try{const s=JSON.parse(localStorage.getItem('ocni-hlavaoci1')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
   startCam();loadVision();
 };
 $('ot-bCal').onclick=()=>{calDone=true;calibrate()};
