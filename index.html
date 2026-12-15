@@ -7,16 +7,16 @@
 <style>
 :root{color-scheme:dark;--g:#808080}
 *{box-sizing:border-box;margin:0}
-html,body{height:100%;background:#000;color:#fff;font:15px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
-body{transition:background .4s}
+html,body{height:100%;background:#111;color:#fff;font:15px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+body{transition:background .6s}
 #ot-cv{position:fixed;inset:0;width:100%;height:100%}
 #ot-ui{position:fixed;left:0;right:0;bottom:0;padding:10px 16px max(12px,env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:center;gap:18px;transition:opacity .3s}
 body.cal #ot-ui{opacity:0;pointer-events:none}
 #ot-bCal{width:44px;height:44px;padding:0;border:0;background:none;color:var(--g);display:grid;place-items:center}
 #ot-vol{width:150px;height:44px;touch-action:auto;accent-color:var(--g)}
-#ot-msg{position:fixed;left:0;right:0;top:max(16px,env(safe-area-inset-top));text-align:center;padding:0 70px;color:var(--g);font-size:14px;pointer-events:none}
-#ot-cam{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:40px;height:40px;border-radius:50%;object-fit:cover;transform:scaleX(-1);opacity:.45;pointer-events:none}
-#ot-start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#000;z-index:5}
+#ot-msg{position:fixed;left:0;right:0;top:max(16px,env(safe-area-inset-top));text-align:center;padding:0 16px;color:var(--g);font-size:14px;pointer-events:none}
+video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
+#ot-start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#111;z-index:5}
 #ot-start h1{font-size:34px;font-weight:600}
 #ot-start p{color:#aaa;max-width:420px}
 #ot-start small{color:#555;font-size:12px}
@@ -33,8 +33,8 @@ body.cal #ot-ui{opacity:0;pointer-events:none}
 </div>
 <div id="ot-start">
   <h1>Oční tečka</h1>
-  <p>Podívej se na bod mřížky a zazní. Nahoře vysoko, dole nízko, vlevo měkce s ozvěnou, vpravo ostře. Mrknutím oběma očima přepneš na jeden z deseti nástrojů.</p>
-  <p>Na začátku se podíváš do čtyř rohů a doprostřed. Drž telefon v klidu, ve světle.</p>
+  <p>Natoč hlavu k bodu mřížky a zazní. Vlevo hluboko, vpravo vysoko, nahoře s ozvěnou, dole suše. Mrknutím oběma očima přepneš na jeden z deseti nástrojů.</p>
+  <p>Na začátku natočíš hlavu ke středu a do čtyř rohů.</p>
   <button id="ot-go">Začít</button>
   <small>Zvuky: FluidR3 GM soundfont (Frank Wen), přes midi-js-soundfonts</small>
 </div>
@@ -43,53 +43,52 @@ body.cal #ot-ui{opacity:0;pointer-events:none}
 {
 const $=id=>document.getElementById(id);
 const cv=$('ot-cv'),ctx=cv.getContext('2d'),msg=$('ot-msg'),video=$('ot-cam');
-let fl=null,ac=null,master=null,vol=null,lastT=-1,frames=0;
+let fl=null,ac=null,master=null,vol=null,lastT=-1;
 let model=null,calibrating=false,samples=[],curTarget=null,calStart=0,calDone=false;
 let gx=innerWidth/2,gy=innerHeight/2,on=false;
 let closed=false,closedAt=0,lastBlink=0,hist=[],frozen=false,holdUntil=0;
-let W=0,H=0,dots=[],rows=[],sp=0,msgTimer=null,ripples=[],flash=0;
+let W=0,H=0,dots=[],cols=5,sp=0,msgTimer=null,ripples=[],wave=null;
 const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTimeout(()=>{if(msg.textContent===t)msg.textContent=''},ms)};
 
-// --- deset nástrojů, každý se svou barvou pozadí ---
+// --- deset nástrojů, každý s jemnou barvou pozadí ---
 const SF='https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/';
 const INSTR=[
-  {id:'marimba',bg:'#000',ink:[255,255,255]},
-  {id:'kalimba',bg:'#f4efe6',ink:[20,20,20]},
-  {id:'steel_drums',bg:'#0b4f6c',ink:[255,255,255]},
-  {id:'vibraphone',bg:'#2b1d4a',ink:[255,255,255]},
-  {id:'music_box',bg:'#f6c5d0',ink:[30,20,30]},
-  {id:'pan_flute',bg:'#1f5f3a',ink:[255,255,255]},
-  {id:'lead_2_sawtooth',bg:'#ff3d7f',ink:[0,0,0]},
-  {id:'taiko_drum',bg:'#7a1f12',ink:[255,255,255]},
-  {id:'woodblock',bg:'#e0a43a',ink:[0,0,0]},
-  {id:'bird_tweet',bg:'#bfe3f2',ink:[10,30,40]},
+  {id:'marimba',bg:'#111111',ink:[255,255,255]},
+  {id:'kalimba',bg:'#ece6dc',ink:[40,36,30]},
+  {id:'steel_drums',bg:'#2f4652',ink:[240,245,248]},
+  {id:'vibraphone',bg:'#38344a',ink:[240,238,250]},
+  {id:'music_box',bg:'#ead9dc',ink:[60,40,48]},
+  {id:'pan_flute',bg:'#34463b',ink:[236,244,238]},
+  {id:'lead_2_sawtooth',bg:'#d8cfe0',ink:[45,35,60]},
+  {id:'taiko_drum',bg:'#4a302b',ink:[248,236,230]},
+  {id:'woodblock',bg:'#e4d6bb',ink:[55,45,28]},
+  {id:'bird_tweet',bg:'#d6e4ea',ink:[30,48,58]},
 ];
 let inst=0;
 const buffers={};
-async function loadInstr(i){
+function loadInstr(i){
   const it=INSTR[i];if(buffers[it.id])return buffers[it.id];
   return buffers[it.id]=fetch(SF+it.id+'-mp3/C4.mp3').then(r=>r.arrayBuffer()).then(b=>new Promise((ok,no)=>ac.decodeAudioData(b,ok,no))).catch(()=>null);
 }
 function nextInstr(){
-  inst=(inst+1)%INSTR.length;flash=1;
+  inst=(inst+1)%INSTR.length;
   document.body.style.background=INSTR[inst].bg;
-  document.documentElement.style.colorScheme=INSTR[inst].ink[0]>128?'dark':'light';
+  wave={x:gx,y:gy,t:performance.now()}; // výrazná vlna přes celou mřížku
   loadInstr(inst);
 }
 
-// --- mřížka ---
+// --- mřížka: méně bodů ---
 function layout(){
   W=innerWidth;H=innerHeight;const dpr=devicePixelRatio||1;
   cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-  const m=Math.round(Math.min(W,H)*0.07),cols=7;
-  sp=(W-2*m)/(cols-1);
-  const n=Math.max(5,Math.round((H-2*m)/sp)+1);
-  rows=Array.from({length:n},(_,i)=>m+i*(H-2*m)/(n-1));
-  dots=[];rows.forEach((y,r)=>{for(let c=0;c<cols;c++)dots.push({x:m+c*sp,y,r,e:0,g:0})});
+  const m=Math.round(Math.min(W,H)*0.09);
+  cols=W>H?7:5;sp=(W-2*m)/(cols-1);
+  const n=Math.max(3,Math.round((H-2*m)/sp)+1);
+  dots=[];for(let r=0;r<n;r++){const y=n>1?m+r*(H-2*m)/(n-1):H/2;for(let c=0;c<cols;c++)dots.push({x:m+c*sp,y,c,r,rows:n,e:0,g:0})}
   active=-1;
 }
 
-// --- výběr bodu: zvuk jen u bodu, na kterém pohled chvíli spočine ---
+// --- výběr bodu: zvuk jen u bodu, ke kterému je hlava chvíli natočená ---
 let cand=-1,candSince=0,active=-1,lastNote=0;
 const REPEAT=.75;
 function pick(now){
@@ -104,27 +103,28 @@ function draw(){
   requestAnimationFrame(draw);
   const now=performance.now();pick(now);
   ctx.clearRect(0,0,W,H);
-  const [ir,ig,ib]=INSTR[inst].ink,sig=sp*0.8;
-  const col=k=>`rgb(${128+(ir-128)*k},${128+(ig-128)*k},${128+(ib-128)*k})`;
-  flash*=0.93;
+  const [ir,ig,ib]=INSTR[inst].ink,sig=sp*0.7;
+  const col=(k,a=1)=>`rgba(${128+(ir-128)*k},${128+(ig-128)*k},${128+(ib-128)*k},${a})`;
+  let wr=-1;if(wave){const p=(now-wave.t)/900;if(p>1)wave=null;else wr=p*Math.hypot(W,H)}
   dots.forEach((d,i)=>{
     const near=on&&!calibrating?Math.exp(-((d.x-gx)**2+(d.y-gy)**2)/(2*sig*sig)):0;
     d.g+=(near-d.g)*0.12;
     const t=i===active?1:0;d.e+=(t-d.e)*(t>d.e?0.14:0.08);
-    const k=Math.min(1,Math.max(d.e,d.g*0.45,flash*0.6));
+    let w=0;if(wr>=0){const dd=Math.abs(Math.hypot(d.x-wave.x,d.y-wave.y)-wr);w=Math.max(0,1-dd/70)}
+    const k=Math.min(1,Math.max(d.e,d.g*0.45,w));
     ctx.fillStyle=col(k);
-    ctx.beginPath();ctx.arc(d.x,d.y,2.5+d.g*4+d.e*32,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(d.x,d.y,3+d.g*5+d.e*34+w*10,0,7);ctx.fill();
   });
   ripples=ripples.filter(r=>now-r.t<900);
-  for(const r of ripples){const p=(now-r.t)/900;ctx.strokeStyle=`rgba(${ir},${ig},${ib},${(1-p)*.6})`;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,36+p*70,0,7);ctx.stroke()}
-  if(calibrating&&curTarget){
-    const p=Math.min(1,(now-calStart)/1100),pulse=1+Math.sin(now/90)*.12;
-    ctx.fillStyle=col(1);ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],16*pulse,0,7);ctx.fill();
-    ctx.strokeStyle=col(1);ctx.lineWidth=2;ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],20+50*(1-p),0,7);ctx.stroke();
+  for(const r of ripples){const p=(now-r.t)/900;ctx.strokeStyle=col(1,(1-p)*.6);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,38+p*70,0,7);ctx.stroke()}
+  if(calibrating&&curTarget){ // obyčejný kroužek, který se stahuje k bodu
+    const p=Math.min(1,(now-calStart)/1300);
+    ctx.fillStyle=col(1);ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],5,0,7);ctx.fill();
+    ctx.strokeStyle=col(1);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(curTarget[0],curTarget[1],8+46*(1-p),0,7);ctx.stroke();
   }
 }
 
-// --- zvuk ---
+// --- zvuk: vlevo hluboko, vpravo vysoko; nahoře ozvěna, dole suše ---
 const SCALE=[0,2,4,7,9];
 const volOf=v=>Math.pow(v/100,2);
 function initSound(){
@@ -134,46 +134,43 @@ function initSound(){
   comp.connect(out).connect(vol).connect(ac.destination);
   master=comp;
 }
-function ping(){ // krátké pípnutí hned po startu: ověří, že zvuk jde
+function ping(){
   const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
   o.frequency.value=880;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+.5);
   o.connect(g).connect(master);o.start(t);o.stop(t+.55);
 }
 async function play(d){
   const buf=await loadInstr(inst);if(!buf)return;
-  const t=ac.currentTime,nx=d.x/W;
-  // výška: řada → stupeň pentatoniky kolem středu
-  const k=(rows.length-1-d.r)-Math.floor(rows.length/2);
+  const t=ac.currentTime;
+  // výška podle sloupce: zleva doprava stoupá po pentatonice kolem C4
+  const k=2*(d.c-Math.floor(cols/2)); // každý sloupec o dva stupně, ať je rozdíl slyšet
   const semis=12*Math.floor(k/5)+SCALE[((k%5)+5)%5];
   const src=ac.createBufferSource();src.buffer=buf;src.playbackRate.value=Math.pow(2,semis/12);
-  // barva: vlevo tlumené s ozvěnou, vpravo ostré a suché
-  const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=700*Math.pow(18,nx);lp.Q.value=.7;
   const g=ac.createGain();g.gain.setValueAtTime(.9,t);g.gain.setTargetAtTime(0,t+1.2,.25);
-  src.connect(lp).connect(g).connect(master);
-  const wet=(1-nx)*.65;
+  src.connect(g).connect(master);
+  // ozvěna podle řady: nahoře hodně, dole žádná
+  const top=d.rows>1?1-d.r/(d.rows-1):.5,wet=top*.7;
   if(wet>.03){
-    const dl=ac.createDelay(1),fb=ac.createGain(),wg=ac.createGain(),pan=ac.createStereoPanner?ac.createStereoPanner():ac.createGain();
-    dl.delayTime.value=.28;fb.gain.value=.25+wet*.5;wg.gain.value=wet;if(pan.pan)pan.pan.value=-.5;
-    g.connect(dl);dl.connect(fb).connect(dl);dl.connect(wg).connect(pan).connect(master);
-    setTimeout(()=>{try{dl.disconnect();fb.disconnect()}catch(e){}},6000);
+    const dl=ac.createDelay(1),fb=ac.createGain(),wg=ac.createGain(),lp=ac.createBiquadFilter();
+    dl.delayTime.value=.3;fb.gain.value=.2+wet*.55;wg.gain.value=wet;lp.type='lowpass';lp.frequency.value=3000;
+    g.connect(dl);dl.connect(lp).connect(fb).connect(dl);dl.connect(wg).connect(master);
+    setTimeout(()=>{try{dl.disconnect();fb.disconnect()}catch(e){}},7000);
   }
   src.start(t);src.stop(t+3);
   ripples.push({x:d.x,y:d.y,t:performance.now()});
 }
 
-// --- rysy z obličeje ---
-function feats(L,bs){
-  const p=i=>L[i];
-  const rx=(ir,a,b)=>(p(ir).x-p(a).x)/(p(b).x-p(a).x);
-  const ry=(ir,t,b)=>(p(ir).y-p(t).y)/(p(b).y-p(t).y);
-  const hx=(rx(468,33,133)+rx(473,362,263))/2,hy=(ry(468,159,145)+ry(473,386,374))/2;
-  const lx=(bs.eyeLookInLeft-bs.eyeLookOutLeft+bs.eyeLookOutRight-bs.eyeLookInRight)/2;
-  const ly=(bs.eyeLookUpLeft+bs.eyeLookUpRight-bs.eyeLookDownLeft-bs.eyeLookDownRight)/2;
-  const nose=p(1),fw=Math.hypot(p(234).x-p(454).x,p(234).y-p(454).y)||1;
-  const yaw=(nose.x-(p(234).x+p(454).x)/2)/fw,pitch=(nose.y-(p(10).y+p(152).y)/2)/fw;
-  return [1,hx,hy,lx,ly,yaw,pitch];
+// --- směr hlavy ---
+function feats(r){
+  const L=r.faceLandmarks[0],p=i=>L[i];
+  let yaw,pitch;
+  const M=r.facialTransformationMatrixes&&r.facialTransformationMatrixes[0];
+  if(M&&M.data){const d=M.data;yaw=Math.atan2(d[8],d[10]);pitch=Math.atan2(d[9],d[10])}
+  else{const fw=Math.hypot(p(234).x-p(454).x,p(234).y-p(454).y)||1;yaw=(p(1).x-(p(234).x+p(454).x)/2)/fw;pitch=(p(1).y-(p(10).y+p(152).y)/2)/fw}
+  return [1,yaw,pitch,p(1).x,p(1).y];
 }
-function rough(f){return [W*(0.5-(f[1]-0.5)*6+f[5]*2),H*(0.5+(f[2]-0.42)*8-f[4]*0.8)]}
+// bez kalibrace: hrubý odhad (obraz kamery je zrcadlový)
+function rough(f){return [W*(0.5-f[1]*2.2),H*(0.5-f[2]*2.6)]}
 function apply(f){if(!model)return rough(f);const n=f.map((v,i)=>i?(v-model.mu[i])/model.sd[i]:1);const d=c=>c.reduce((s,v,i)=>s+v*n[i],0);return [d(model.cx),d(model.cy)]}
 function solve(A,b){
   const n=b.length;A=A.map((r,i)=>[...r,b[i]]);
@@ -188,12 +185,10 @@ function fit(){
   const groups=new Map();for(const s of samples){if(!groups.has(s.t))groups.set(s.t,[]);groups.get(s.t).push(s)}
   const rowsF=[],tg=[];
   for(const [t,g] of groups){const n=g[0].f.length,med=[];for(let i=0;i<n;i++){const v=g.map(s=>s.f[i]).sort((a,b)=>a-b);med.push(v[v.length>>1])}rowsF.push(med);tg.push(t)}
-  // pevná měřítka příznaků (typický rozsah), ať se šum v nehybných příznacích nenafoukne
-  const n=rowsF[0].length,mu=Array(n).fill(0),sd=[1,.08,.08,.4,.4,.08,.08];
+  const n=rowsF[0].length,mu=Array(n).fill(0),sd=[1,.15,.12,.05,.05];
   for(let i=1;i<n;i++)mu[i]=rowsF.reduce((s,r)=>s+r[i],0)/rowsF.length;
   const X=rowsF.map(r=>r.map((v,i)=>i?(v-mu[i])/sd[i]:1));
-  // x se učí jen z vodorovných příznaků, y jen ze svislých
-  const USE=[[0,1,3,5],[0,2,4,6]];
+  const USE=[[0,1,3],[0,2,4]]; // x z natočení do stran, y z kývnutí nahoru/dolů
   const axis=k=>{
     const idx=USE[k],m=idx.length;
     const A=Array.from({length:m},()=>Array(m).fill(0)),b=Array(m).fill(0);
@@ -207,12 +202,12 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function calibrate(){
   if(calibrating)return;
   calibrating=true;calDone=true;samples=[];document.body.classList.add('cal');
-  say('Podívej se na bod');
-  const m=Math.round(Math.min(W,H)*0.07)+14;
+  say('Natoč hlavu k bodu');
+  const m=Math.round(Math.min(W,H)*0.09);
   const pts=[[W/2,H/2],[m,m],[W-m,m],[W-m,H-m],[m,H-m]];
-  for(const pt of pts){curTarget=pt;calStart=performance.now();await wait(1100)}
+  for(const pt of pts){curTarget=pt;calStart=performance.now();await wait(1300)}
   curTarget=null;document.body.classList.remove('cal');
-  if(new Set(samples.map(s=>s.t)).size>=4){fit();say('Hotovo',1500);try{localStorage.setItem('ocni-model6',JSON.stringify({model,w:W,h:H}))}catch(e){}}
+  if(new Set(samples.map(s=>s.t)).size>=4){fit();say('Hotovo',1500);try{localStorage.setItem('ocni-hlava1',JSON.stringify({model,w:W,h:H}))}catch(e){}}
   else say('Obličej nebyl vidět, klepni na zaměřovač a zkus znovu',3500);
   calibrating=false;
 }
@@ -220,12 +215,11 @@ async function calibrate(){
 function loop(){
   requestAnimationFrame(loop);
   if(!fl||video.readyState<2||video.currentTime===lastT)return;
-  lastT=video.currentTime;frames++;
+  lastT=video.currentTime;
   const r=fl.detectForVideo(video,performance.now());
   if(!r.faceLandmarks||!r.faceLandmarks.length){on=false;if(!calibrating)say('Nevidím obličej');return}
   if(msg.textContent==='Nevidím obličej')say('');
-  if(!model&&!calDone){calibrate()}
-  const L=r.faceLandmarks[0];
+  if(!model&&!calDone)calibrate();
   const bs={};for(const c of r.faceBlendshapes[0].categories)bs[c.categoryName]=c.score;
   const blink=Math.min(bs.eyeBlinkLeft,bs.eyeBlinkRight),now=performance.now();
 
@@ -235,30 +229,30 @@ function loop(){
     closed=false;const dur=now-closedAt;
     if(!calibrating&&dur>50&&dur<600&&now-lastBlink>350){lastBlink=now;nextInstr()}
   }
-  if(closed||blink>0.2){
-    if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-250)||hist[hist.length-1];if(back){gx=back.x;gy=back.y}}
+  if(closed||blink>0.25){
+    if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-200)||hist[hist.length-1];if(back){gx=back.x;gy=back.y}}
     return;
   }
-  if(frozen){frozen=false;holdUntil=now+250}
+  if(frozen){frozen=false;holdUntil=now+150}
   if(now<holdUntil)return;
 
-  const f=feats(L,bs);
-  if(calibrating){if(curTarget&&now-calStart>450)samples.push({f,t:curTarget});return}
+  const f=feats(r);
+  if(calibrating){if(curTarget&&now-calStart>550)samples.push({f,t:curTarget});return}
   let [x,y]=apply(f);
   x=Math.max(0,Math.min(W,x));y=Math.max(0,Math.min(H,y));
-  gx+=(x-gx)*0.16;gy+=(y-gy)*0.16;on=true;
+  gx+=(x-gx)*0.2;gy+=(y-gy)*0.2;on=true;
   hist.push({t:now,x:gx,y:gy});while(hist.length&&hist[0].t<now-1000)hist.shift();
 }
 
-// rozpoznávání obličeje se načítá na pozadí, nic na něj nečeká
 async function loadFace(){
   say('Načítám rozpoznávání obličeje…');
   try{
     const {FaceLandmarker,FilesetResolver}=await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14");
     const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-    const opts=d=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
+    const opts=d=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true});
     try{fl=await FaceLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){fl=await FaceLandmarker.createFromOptions(fs,opts('CPU'))}
-    say('');loop();
+    if(msg.textContent.startsWith('Načítám'))say('');
+    loop();
   }catch(e){say('Rozpoznávání obličeje se nenačetlo: '+(e.message||e))}
 }
 async function startCam(){
@@ -269,12 +263,12 @@ async function startCam(){
   }catch(e){say('Kamera nejde spustit: '+(e.message||e),8000)}
 }
 
-$('ot-go').onclick=async()=>{
+$('ot-go').onclick=()=>{
   ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
   initSound();ping();
   $('ot-start').remove();
   for(let i=0;i<INSTR.length;i++)loadInstr(i);
-  try{const s=JSON.parse(localStorage.getItem('ocni-model6')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
+  try{const s=JSON.parse(localStorage.getItem('ocni-hlava1')||'null');if(s&&s.w===W&&s.h===H)model=s.model}catch(e){}
   startCam();loadFace();
 };
 $('ot-bCal').onclick=()=>{calDone=true;calibrate()};
