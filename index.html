@@ -168,6 +168,7 @@ function setInstr(i){inst=(i+INSTR.length)%INSTR.length;document.body.style.back
 let voices=1;
 const CHORD=[0,2,4,5,7,9]; // stupně pentatoniky nad základem (až 6 tónů)
 function play(d){
+  blob.pulse=1;if(!ac)return;
   const it=INSTR[inst],t=ac.currentTime+.01;
   const out=ac.createGain();out.gain.value=1/Math.sqrt(voices);out.connect(master);
   // ozvěna podle řady: nahoře hodně, uprostřed trochu, dole nic
