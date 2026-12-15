@@ -247,7 +247,8 @@ function renderLiquid(balls,alpha){
     if(f<.9)continue;
     // jedna hladká tekutina: normála přímo z gradientu pole, žádné zrno
     const e=Math.max(1e-3,1-1/f),h=Math.sqrt(e),k=R/(2*h*f*f);
-    let nx=-gx*k,ny=-gy*k,nz=1;const nl=Math.hypot(nx,ny,nz);nx/=nl;ny/=nl;nz/=nl;
+    const w=Math.min(1,4/f); // u středu kapky je normála svislá (bez tečky uprostřed)
+    let nx=-gx*k*w,ny=-gy*k*w,nz=1;const nl=Math.hypot(nx,ny,nz);nx/=nl;ny/=nl;nz/=nl;
     const dif=Math.max(0,nx*LX+ny*LY+nz*LZ),rim=Math.pow(1-nz,2)*.25;
     const v=Math.min(255,95+dif*150+rim*60),i=(y*lw+x)*4;
     d[i]=d[i+1]=d[i+2]=v;d[i+3]=Math.min(1,(f-.9)/.15)*255*alpha;
