@@ -207,7 +207,7 @@ function pick(now){
 // ====== tekoucí kapka: metaballs s plastickou zrnitou texturou ======
 const blob={x:innerWidth/2,y:innerHeight/2,vx:0,vy:0,a:0,pulse:0,last:-1};
 let drops=[],lastDrop=0;
-const BALL=['#ff3b30','#34c759','#007aff','#ffcc00','#af52de']; // barvy přidaných tónů
+const BALL=['#ff2d2d','#22e06b','#2f86ff','#ffd60a','#c94bff']; // barvy přidaných tónů
 const SC=4,lay=document.createElement('canvas'),lctx=lay.getContext('2d'),low=document.createElement('canvas'),lowc=low.getContext('2d');
 let img=null,grain=null,grainPat=null;
 function makeGrain(){
@@ -225,20 +225,20 @@ let field=null;
 function renderLiquid(balls,alpha){
   const lw=low.width,lh=low.height,d=img.data;
   if(!field||field.length!==lw*lh)field=new Float32Array(lw*lh);
-  const bl=balls.map(b=>({x:b.x/SC,y:b.y/SC,r2:(b.r/SC)**2}));
+  const bl=balls.map(b=>({x:b.x/SC,y:b.y/SC,r2:(b.r/SC)**2}));const R2max=Math.max(...bl.map(b=>b.r2));
   // 1) pole kapek
   for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){let f=0;for(const b of bl){const dx=x-b.x,dy=y-b.y;f+=b.r2/(dx*dx+dy*dy+.5)}field[y*lw+x]=f}
   // 2) výška = nafouklý polštář, normály z rozdílů výšky, světlo zleva shora
-  const hgt=f=>f<.85?0:1-Math.exp(-(f-.85)*1.1); // bez plochého vršku
+  const hgt=f=>f<1?0:Math.sqrt(1-1/f); // profil koule
   const LX=-.5,LY=-.62,LZ=.6;
   d.fill(0);
   for(let y=1;y<lh-1;y++)for(let x=1;x<lw-1;x++){
-    const k=y*lw+x,f=field[k];if(f<.85)continue;
-    const a=Math.min(1,(f-.85)/.3);
-    let nx=(hgt(field[k-1])-hgt(field[k+1]))*2.2+grain[k]*.06,ny=(hgt(field[k-lw])-hgt(field[k+lw]))*2.2+grain[k]*.06,nz=1;
+    const k=y*lw+x,f=field[k];if(f<.92)continue;
+    const a=Math.min(1,(f-.92)/.16);
+    const sh=SC*.55/Math.max(1,Math.sqrt(R2max));let nx=(hgt(field[k-1])-hgt(field[k+1]))/sh*.5+grain[k]*.04,ny=(hgt(field[k-lw])-hgt(field[k+lw]))/sh*.5+grain[k]*.04,nz=1;
     const nl=Math.hypot(nx,ny,nz);nx/=nl;ny/=nl;nz/=nl;
     const dif=Math.max(0,nx*LX+ny*LY+nz*LZ);
-    const v=Math.min(255,40+dif*215),i=k*4;
+    const spec=Math.pow(Math.max(0,nx*LX*.6+ny*LY*.6+nz*.75),40)*60;const v=Math.min(255,55+dif*190+spec),i=k*4;
     d[i]=d[i+1]=d[i+2]=v;d[i+3]=a*255*alpha;
   }
   lowc.putImageData(img,0,0);
@@ -266,12 +266,12 @@ function draw(){
   const tgt=active>=0?dots[active]:null,R=Math.min(W,H)*0.085;
   blob.a+=((tgt?1:0)-blob.a)*0.04;
   if(tgt){
-    if(blob.last!==active){if(blob.last>=0&&blob.a>.3){const o=dots[blob.last];drops.push({x:o.x,y:o.y,r:R*.85,t:now,life:1700,pull:.005})}blob.last=active}
+    if(blob.last!==active){if(blob.last>=0&&blob.a>.3){const o=dots[blob.last];drops.push({x:o.x,y:o.y,r:R*.7,t:now,life:900,pull:.012})}blob.last=active}
     blob.vx=(blob.vx+(tgt.x-blob.x)*0.006)*0.93;blob.vy=(blob.vy+(tgt.y-blob.y)*0.006)*0.93;
   }else blob.last=-1;
   blob.x+=blob.vx;blob.y+=blob.vy;blob.pulse*=0.94;
   const speed=Math.hypot(blob.vx,blob.vy);
-  if(speed>.6&&now-lastDrop>40){drops.push({x:blob.x,y:blob.y,r:R*.4,t:now,life:1000,pull:.012});lastDrop=now}
+  if(speed>1.2&&now-lastDrop>170){drops.push({x:blob.x,y:blob.y,r:R*.35,t:now,life:450,pull:.03});lastDrop=now}
   drops=drops.filter(p=>now-p.t<p.life);
   const balls=[];
   for(const p of drops){const k=1-(now-p.t)/p.life;p.x+=(blob.x-p.x)*p.pull;p.y+=(blob.y-p.y)*p.pull;balls.push({x:p.x,y:p.y,r:p.r*Math.pow(k,.8)})}
@@ -281,9 +281,9 @@ function draw(){
   // barevné kuličky = tóny přidané prsty
   const extra=voices-1;
   for(let v=0;v<extra;v++){
-    const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/4000,rr=br*1.25+16;
-    const x=blob.x+Math.cos(a)*rr,y=blob.y+Math.sin(a)*rr,r=11;
-    const gr=ctx.createRadialGradient(x-r*.35,y-r*.4,1,x,y,r);gr.addColorStop(0,'#fff');gr.addColorStop(.35,BALL[v]);gr.addColorStop(1,'rgba(0,0,0,.6)');
+    const a=-Math.PI/2+v*2*Math.PI/Math.max(extra,1)+now/4000,rr=br+44;
+    const x=blob.x+Math.cos(a)*rr,y=blob.y+Math.sin(a)*rr,r=33;
+    const gr=ctx.createRadialGradient(x-r*.35,y-r*.4,r*.05,x,y,r);gr.addColorStop(0,'rgba(255,255,255,.95)');gr.addColorStop(.3,BALL[v]);gr.addColorStop(1,BALL[v]);
     ctx.globalAlpha=blob.a*dim;ctx.fillStyle=gr;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();ctx.globalAlpha=1;
   }
   if(calibrating&&curTarget){
