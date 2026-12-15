@@ -13,9 +13,7 @@ body{transition:background .6s}
 #ot-vol{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:170px;height:44px;touch-action:auto;accent-color:var(--g);transition:opacity .3s}
 #ot-bCal{position:fixed;left:max(10px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));width:48px;height:48px;padding:0;border:0;background:none;color:var(--g);display:grid;place-items:center;transition:opacity .3s}
 #ot-num{position:fixed;left:0;right:0;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 48px);text-align:center;font:600 44px/1 system-ui,sans-serif;color:var(--g);pointer-events:none;transition:opacity .3s}
-#ot-tempo{position:fixed;left:0;right:0;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 34px);display:flex;justify-content:center;gap:5px;pointer-events:none;transition:opacity .3s}
-#ot-tempo i{width:5px;height:5px;border-radius:50%;background:var(--g);opacity:.25}
-#ot-tempo i.on{opacity:1}
+#ot-tempo{position:fixed;left:0;right:0;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 32px);text-align:center;font:500 12px/1 system-ui,sans-serif;color:var(--g);pointer-events:none;transition:opacity .3s}
 body.cal #ot-vol,body.cal #ot-bCal,body.cal #ot-num,body.cal #ot-tempo{opacity:0;pointer-events:none}
 #ot-msg{position:fixed;left:0;right:0;top:max(16px,env(safe-area-inset-top));text-align:center;padding:0 16px;color:var(--g);font-size:14px;pointer-events:none}
 video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -37,7 +35,7 @@ video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 <div id="ot-start">
   <h1>Oční tečka</h1>
   <p>Natoč hlavu a podívej se na bod a začne hrát. Vlevo hluboko, vpravo vysoko, nahoře s ozvěnou, dole suše.</p>
-  <p>Mrknutí pravým okem = další zvuk, levým = předchozí (je jich jedenáct). Zavřené oči = ticho. Pěst hraje jeden tón, každý zdvižený prst přidá další. Palec nahoru zrychlí, palec dolů zpomalí. Nafouknutí tváří zapne a vypne beat.</p>
+  <p>Mrknutí oběma očima = další zvuk (je jich jedenáct). Zavřené oči = ticho. Počet ukázaných prstů = počet tónů, platí, dokud neukážeš jiný. Dlaň z boku prsty nahoru zrychlí, dolů zpomalí. Deset prstů oběma rukama zapne a vypne beat.</p>
   <button id="ot-go">Začít</button>
   <small>Část zvuků: FluidR3 GM soundfont (Frank Wen), přes midi-js-soundfonts</small>
 </div>
@@ -49,7 +47,7 @@ const cv=$('ot-cv'),ctx=cv.getContext('2d'),msg=$('ot-msg'),video=$('ot-cam');
 let fl=null,hl=null,ac=null,master=null,vol=null,noiseBuf=null,lastT=-1,frameN=0;
 let model=null,calibrating=false,samples=[],curTarget=null,calStart=0,calDone=false;
 let gx=innerWidth/2,gy=innerHeight/2,on=false,silent=false;
-let closed=false,closedAt=0,lastBlink=0,wink=null,winkAt=0,winkPeak=0,winkBoth=0,lastWink=0,puffAt=0,puffDone=false,hist=[],frozen=false,holdUntil=0;
+let closed=false,closedAt=0,lastBlink=0,hist=[],frozen=false,holdUntil=0;
 let W=0,H=0,dots=[],msgTimer=null;
 const COLS=4,ROWS=3;
 const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTimeout(()=>{if(msg.textContent===t)msg.textContent=''},ms)};
@@ -58,9 +56,8 @@ const say=(t,ms)=>{msg.textContent=t;clearTimeout(msgTimer);if(ms)msgTimer=setTi
 const SCALE=[0,2,4,7,9];
 const semisOf=k=>12*Math.floor(k/5)+SCALE[((k%5)+5)%5];
 const volOf=v=>Math.pow(v/100,1.5);
-const TEMPOS=[.8,.66,.55,.46,.4,.34,.29,.25,.21,.18]; // deset temp, délka doby v sekundách
-let tIdx=4,BEAT=TEMPOS[tIdx];
-function setTempo(i){tIdx=Math.max(0,Math.min(TEMPOS.length-1,i));BEAT=TEMPOS[tIdx];document.querySelectorAll('#ot-tempo i').forEach((e,k)=>e.classList.toggle('on',k<=tIdx))}
+let bpm=160,BEAT=60/bpm; // tempo 20–500 BPM, mění se po desítkách
+function setBpm(v){bpm=Math.max(20,Math.min(500,v));BEAT=60/bpm;$('ot-tempo').textContent=bpm+' BPM'}
 function initSound(){
   const comp=ac.createDynamicsCompressor();comp.threshold.value=-30;comp.knee.value=6;comp.ratio.value=10;comp.attack.value=.002;comp.release.value=.2;
   const out=ac.createGain();out.gain.value=5;
@@ -215,15 +212,15 @@ function ballSprite(hex){
   const LX=-.5,LY=-.62,LZ=.6;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
     const u=(x+.5)/n*2-1,v=(y+.5)/n*2-1,q=u*u+v*v;if(q>1)continue;
-    const nz=Math.sqrt(1-q),gr=(Math.random()-.5)*.08,dif=Math.max(0,(u+gr)*LX+(v+gr)*LY+nz*LZ);
-    const sp=Math.pow(Math.max(0,u*LX*.6+v*LY*.6+nz*.75),40)*90,k=.55+dif*.6,i=(y*n+x)*4,noise=(Math.random()-.5)*18;
+    const nz=Math.sqrt(1-q),dif=Math.max(0,u*-.45+v*-.6+nz*.66),rim=Math.pow(1-nz,2)*.25;
+    const sp=rim*60,k=.6+dif*.5,i=(y*n+x)*4,noise=0;
     im.data[i]=Math.min(255,cr*k+sp+noise);im.data[i+1]=Math.min(255,cg*k+sp+noise);im.data[i+2]=Math.min(255,cb*k+sp+noise);
     im.data[i+3]=255*Math.min(1,(1-Math.sqrt(q))*n/3);
   }
   g.putImageData(im,0,0);return sprites[hex]=c;
 }
 const BALL=['#ff2d2d','#22e06b','#2f86ff','#ffd60a','#c94bff']; // barvy přidaných tónů
-const SC=4,lay=document.createElement('canvas'),lctx=lay.getContext('2d'),low=document.createElement('canvas'),lowc=low.getContext('2d');
+const SC=2,lay=document.createElement('canvas'),lctx=lay.getContext('2d'),low=document.createElement('canvas'),lowc=low.getContext('2d');
 let img=null,grain=null,grainPat=null;
 function makeGrain(){
   const g=document.createElement('canvas');g.width=g.height=160;const c=g.getContext('2d'),d=c.createImageData(160,160);
@@ -239,31 +236,28 @@ function sizeLayers(){
 let field=null;
 function renderLiquid(balls,alpha){
   const lw=low.width,lh=low.height,d=img.data;
-  if(!field||field.length!==lw*lh)field=new Float32Array(lw*lh);
-  const bl=balls.map(b=>({x:b.x/SC,y:b.y/SC,r2:(b.r/SC)**2}));const R2max=Math.max(...bl.map(b=>b.r2));
-  // 1) pole kapek
-  for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){let f=0;for(const b of bl){const dx=x-b.x,dy=y-b.y;f+=b.r2/(dx*dx+dy*dy+.5)}field[y*lw+x]=f}
-  // 2) výška = nafouklý polštář, normály z rozdílů výšky, světlo zleva shora
-  const hgt=f=>f<1?0:Math.sqrt(1-1/f); // profil koule
-  const LX=-.5,LY=-.62,LZ=.6;
+  const bl=balls.map(b=>({x:b.x/SC,y:b.y/SC,r2:(b.r/SC)**2}));
+  let x0=lw,y0=lh,x1=0,y1=0;for(const b of balls){const m=b.r*2.2;x0=Math.min(x0,(b.x-m)/SC);y0=Math.min(y0,(b.y-m)/SC);x1=Math.max(x1,(b.x+m)/SC);y1=Math.max(y1,(b.y+m)/SC)}
+  x0=Math.max(0,x0|0);y0=Math.max(0,y0|0);x1=Math.min(lw-1,x1|0);y1=Math.min(lh-1,y1|0);
+  const LX=-.45,LY=-.6,LZ=.66,R=Math.sqrt(Math.max(...bl.map(b=>b.r2)));
   d.fill(0);
-  for(let y=1;y<lh-1;y++)for(let x=1;x<lw-1;x++){
-    const k=y*lw+x,f=field[k];if(f<.92)continue;
-    const a=Math.min(1,(f-.92)/.16);
-    const sh=SC*.55/Math.max(1,Math.sqrt(R2max));let nx=(hgt(field[k-1])-hgt(field[k+1]))/sh*.5+grain[k]*.04,ny=(hgt(field[k-lw])-hgt(field[k+lw]))/sh*.5+grain[k]*.04,nz=1;
-    const nl=Math.hypot(nx,ny,nz);nx/=nl;ny/=nl;nz/=nl;
-    const dif=Math.max(0,nx*LX+ny*LY+nz*LZ);
-    const spec=Math.pow(Math.max(0,nx*LX*.6+ny*LY*.6+nz*.75),40)*60;const v=Math.min(255,55+dif*190+spec),i=k*4;
-    d[i]=d[i+1]=d[i+2]=v;d[i+3]=a*255*alpha;
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    let f=0,gx=0,gy=0;
+    for(const b of bl){const dx=x-b.x,dy=y-b.y,q=dx*dx+dy*dy+.3,v=b.r2/q;f+=v;gx-=2*v*dx/q;gy-=2*v*dy/q}
+    if(f<.9)continue;
+    // jedna hladká tekutina: normála přímo z gradientu pole, žádné zrno
+    const e=Math.max(1e-3,1-1/f),h=Math.sqrt(e),k=R/(2*h*f*f);
+    let nx=-gx*k,ny=-gy*k,nz=1;const nl=Math.hypot(nx,ny,nz);nx/=nl;ny/=nl;nz/=nl;
+    const dif=Math.max(0,nx*LX+ny*LY+nz*LZ),rim=Math.pow(1-nz,2)*.25;
+    const v=Math.min(255,95+dif*150+rim*60),i=(y*lw+x)*4;
+    d[i]=d[i+1]=d[i+2]=v;d[i+3]=Math.min(1,(f-.9)/.15)*255*alpha;
   }
   lowc.putImageData(img,0,0);
   const dpr=devicePixelRatio||1;
   lctx.setTransform(1,0,0,1,0,0);lctx.clearRect(0,0,lay.width,lay.height);
   lctx.imageSmoothingEnabled=true;lctx.imageSmoothingQuality='high';
   lctx.drawImage(low,0,0,lw*SC*dpr,lh*SC*dpr);
-  lctx.globalCompositeOperation='source-atop';lctx.setTransform(dpr,0,0,dpr,0,0);lctx.fillStyle=grainPat;lctx.fillRect(0,0,W,H); // jemné zrno jen na kapce
-  lctx.globalCompositeOperation='source-over';
-  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=26*dpr;ctx.shadowOffsetX=7*dpr;ctx.shadowOffsetY=12*dpr;
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.shadowColor='rgba(0,0,0,.3)';ctx.shadowBlur=24*dpr;ctx.shadowOffsetX=5*dpr;ctx.shadowOffsetY=9*dpr;
   ctx.drawImage(lay,0,0);ctx.restore();
 }
 function draw(){
@@ -362,41 +356,39 @@ async function calibrate(){
 }
 
 // ====== prsty: kolik je zdvižených ======
-let fingerHist=[];
 function countFingers(L){
   const d=(a,b)=>Math.hypot(L[a].x-L[b].x,L[a].y-L[b].y),palm=d(0,9)||1;
   let n=0;for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]])if(d(0,tip)>d(0,pip)*1.12)n++;
   if(d(4,17)>d(3,17)*1.05&&d(4,5)>palm*.5)n++;
   return n;
 }
-// palec nahoru / dolů: ostatní prsty zavřené, palec natažený
-function thumbDir(L){
+// tempo: dlaň z boku (hrana ruky ke kameře), prsty nahoru = rychleji, dolů = pomaleji
+function sidePalm(L){
   const d=(a,b)=>Math.hypot(L[a].x-L[b].x,L[a].y-L[b].y),palm=d(0,9)||1;
-  for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]])if(d(0,tip)>d(0,pip)*1.05)return 0;
-  const up=L[2].y-L[4].y; // v obraze roste y směrem dolů
-  if(d(4,2)<palm*.6)return 0;
-  if(up>palm*.55)return 1;
-  if(up<-palm*.55)return -1;
+  for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]])if(d(0,tip)<d(0,pip)*1.05)return 0; // všechny prsty natažené
+  if(d(5,17)>palm*.42)return 0; // dlaň je vidět zepředu → to je ukazování prstů, ne tempo
+  const dy=L[12].y-L[0].y;
+  if(dy<-palm*.9)return 1;
+  if(dy>palm*.9)return -1;
   return 0;
 }
-let thumbHist=[],thumbLast=0,thumbAt=0;
+let sideAt=0,fingerHist=[],beatHist=0,beatLatchAt=0;
 function updateHands(ts){
   if(!hl)return;
-  const r=hl.detectForVideo(video,ts);
-  const L=r.landmarks&&r.landmarks.length?r.landmarks[0]:null;
-  const td=L?thumbDir(L):0;
-  thumbHist.push(td);if(thumbHist.length>5)thumbHist.shift();
-  const steady=thumbHist.every(v=>v===td)?td:0;
-  if(steady){ // změna tempa hned při gestu a pak každých 0,8 s, dokud palec držíš
-    if(steady!==thumbLast||ts-thumbAt>800){setTempo(tIdx+steady);thumbAt=ts}
-    thumbLast=steady;return; // gesto palce nemění počet tónů
+  const r=hl.detectForVideo(video,ts),hs=r.landmarks||[];
+  // obě ruce s deseti prsty = zapnout / vypnout beat
+  if(hs.length===2&&countFingers(hs[0])===5&&countFingers(hs[1])===5){
+    beatHist++;if(beatHist===8&&ts-beatLatchAt>1500){beatOn=!beatOn;beatLatchAt=ts}
+    return;
   }
-  thumbLast=0;
-  const n=L?countFingers(L):0;
-  fingerHist.push(n);if(fingerHist.length>8)fingerHist.shift();
-  const freq={};fingerHist.forEach(v=>freq[v]=(freq[v]||0)+1);
-  const best=+Object.keys(freq).sort((a,b)=>freq[b]-freq[a])[0];
-  voices=1+Math.max(0,Math.min(5,best||0)); // pěst/žádná ruka = 1 tón, každý prst +1
+  beatHist=0;
+  if(!hs.length)return; // bez ruky zůstává vše, jak bylo
+  const L=hs[0],side=sidePalm(L);
+  if(side){if(ts-sideAt>120){setBpm(bpm+10*side);sideAt=ts}return} // po desítkách, rychle za sebou
+  // počet prstů = počet tónů; drží se, dokud neukážeš jiný počet
+  const n=countFingers(L);
+  fingerHist.push(n);if(fingerHist.length>10)fingerHist.shift();
+  if(n>=1&&fingerHist.length===10&&fingerHist.filter(v=>v===n).length>=8)voices=n;
 }
 
 function loop(){
@@ -412,24 +404,14 @@ function loop(){
   const bs={};for(const c of r.faceBlendshapes[0].categories)bs[c.categoryName]=c.score;
   const now=ts;
 
-  const eL=bs.eyeBlinkLeft,eR=bs.eyeBlinkRight,diff=eR-eL;
-  // nafouknutí tváří přepne beat
-  if(bs.cheekPuff>.45){if(!puffAt)puffAt=now;else if(now-puffAt>150&&!puffDone){beatOn=!beatOn;puffDone=true}}
-  else if(bs.cheekPuff<.25){puffAt=0;puffDone=false}
-  // mrknutí jedním okem: rozhoduje rozdíl mezi očima, ne absolutní hodnoty
-  if(!wink&&Math.max(eL,eR)>.4&&Math.abs(diff)>.22){wink=diff>0?'R':'L';winkAt=now;winkPeak=0;winkBoth=0}
-  if(wink){
-    const sd=wink==='R'?diff:-diff;winkPeak=Math.max(winkPeak,sd);
-    if(Math.min(eL,eR)>.55)winkBoth++; // obě oči zavřené = obyčejné mrknutí
-    if(Math.max(eL,eR)<.3||sd<.05){
-      const dur=now-winkAt;
-      if(!calibrating&&winkPeak>.3&&winkBoth<3&&dur>50&&dur<900&&now-lastWink>400){setInstr(inst+(wink==='R'?1:-1));lastWink=now}
-      wink=null;
-    }
-  }
-  // obě oči zavřené déle než půl vteřiny = ticho
+  const eL=bs.eyeBlinkLeft,eR=bs.eyeBlinkRight;
+  // mrknutí oběma očima = další nástroj; zavřené oči déle než půl vteřiny = ticho
   const both=Math.min(eL,eR);
-  if(!closed&&both>.5){closed=true;closedAt=now}else if(closed&&both<.3){closed=false;silent=false}
+  if(!closed&&both>.5){closed=true;closedAt=now}
+  else if(closed&&both<.3){
+    closed=false;silent=false;const dur=now-closedAt;
+    if(!calibrating&&dur>50&&dur<450&&now-lastBlink>350){lastBlink=now;setInstr(inst+1)}
+  }
   if(closed&&now-closedAt>500)silent=true;
   if(Math.max(eL,eR)>.35){
     if(!frozen){frozen=true;const back=hist.find(h=>h.t>=now-200)||hist[hist.length-1];if(back){gx=back.x;gy=back.y}}
@@ -458,7 +440,7 @@ async function loadVision(){
     if(msg.textContent.startsWith('Načítám'))say('');
     loop();
     // ruce se načtou až potom, ať obličej nečeká
-    const ho=d=>({baseOptions:{modelAssetPath:M+"hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:d},runningMode:'VIDEO',numHands:1});
+    const ho=d=>({baseOptions:{modelAssetPath:M+"hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:d},runningMode:'VIDEO',numHands:2});
     try{hl=await HandLandmarker.createFromOptions(fs,ho('GPU'))}catch(e){try{hl=await HandLandmarker.createFromOptions(fs,ho('CPU'))}catch(e2){}}
   }catch(e){say('Rozpoznávání se nenačetlo: '+(e.message||e))}
 }
@@ -481,7 +463,7 @@ $('ot-go').onclick=()=>{
 };
 $('ot-bCal').onclick=()=>{calDone=true;calibrate()};
 $('ot-vol').oninput=e=>{if(vol)vol.gain.setTargetAtTime(volOf(e.target.value),ac.currentTime,.03)};
-$('ot-tempo').innerHTML='<i></i>'.repeat(TEMPOS.length);setTempo(tIdx);
+setBpm(bpm);
 layout();addEventListener('resize',layout);draw();
 // #ukazka: bez kamery, pohled sám přechází po bodech (na vyzkoušení vzhledu)
 if(location.hash==='#ukazka'){$('ot-start').remove();on=true;let k=0;const hop=()=>{const d=dots[[0,5,10,7,3,8,1,11][k++%8]];gx=d.x;gy=d.y;voices=1+(k%4)};hop();setInterval(hop,2600)}
